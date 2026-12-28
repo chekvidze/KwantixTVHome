@@ -39,8 +39,8 @@ android {
         applicationId = "ru.kwantix.home"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "1.0.47"
+        versionCode = 49
+        versionName = "1.0.48"
         // Оставляем только нужные языки: меньше resources.arsc и res/.
         resourceConfigurations += listOf("ru", "en")
     }

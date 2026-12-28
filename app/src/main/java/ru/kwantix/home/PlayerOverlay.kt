@@ -110,6 +110,7 @@ fun FullscreenPlayer(
     val context = LocalContext.current
     val view = LocalView.current
     val playback = remember { Playback(context, muted = false) }
+    KeepScreenOn()
     var buffering by remember { mutableStateOf(true) }
     var playError by remember { mutableStateOf(false) }
     var hasFrame by remember { mutableStateOf(false) }

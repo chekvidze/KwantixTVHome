@@ -241,6 +241,7 @@ fun ShortsScreen(
     val view = LocalView.current
     val scopeContext = context.applicationContext ?: context
     val playback = remember { Playback(context, muted = false) }
+    KeepScreenOn()
 
     var entries by remember { mutableStateOf<List<RecommendedShort>>(emptyList()) }
     var selectedKey by remember { mutableStateOf<String?>(null) }

@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Multicast lock for udp:// and rtp:// IPTV streams. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Keeps CPU and Wi-Fi awake while IPTV and video are playing. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Lets the built-in Store install/update apps from RuStore via PackageInstaller. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

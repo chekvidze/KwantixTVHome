@@ -123,6 +123,7 @@ fun FavouritePlayer(
     val view = LocalView.current
     val appContext = context.applicationContext ?: context
     val playback = remember { Playback(context, muted = false) }
+    KeepScreenOn()
 
     var current by remember { mutableStateOf(request) }
     var channels by remember { mutableStateOf<List<FavChannel>>(emptyList()) }

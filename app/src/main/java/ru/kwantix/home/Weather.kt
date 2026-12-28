@@ -111,7 +111,7 @@ object WeatherStore {
     private const val KEY_CACHE_AT = "cache_at"
 
     private const val BASE = "https://www.gismeteo.ru/mq"
-    private const val USER_AGENT = "KwantixTVHome/1.0.47 (Android TV; ru.kwantix.home)"
+    private const val USER_AGENT = "KwantixTVHome/1.0.48 (Android TV; ru.kwantix.home)"
 
     val DEFAULT_CITY = WeatherCity(4368, "Москва", "Россия")
 

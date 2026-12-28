@@ -97,6 +97,9 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
             .build()
         player.setAudioAttributes(attrs, !muted)
         player.setHandleAudioBecomingNoisy(true)
+        // Держим CPU и Wi-Fi активными, пока идёт воспроизведение: приставка
+        // не должна засыпать, приняв видео за простой приложения.
+        player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.volume = if (muted) 0f else 1f
         // После успешного старта начинаем отсчёт попыток заново: при обрыве
         // воспроизведение сначала пробует тот вариант, который уже работал.
