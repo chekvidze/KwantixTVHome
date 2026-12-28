@@ -20,6 +20,19 @@
 - **Родительский контроль** — PIN на каналы 18+.
 - **Подключение по ADB** — команды ADB для разрешения установки из Магазина без диалога «Разрешить установку?» в лаунчере.
 
+## Скриншоты
+
+|  |  |
+| :---: | :---: |
+| [![Главная](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Приложения](docs/screenshots/apps.png)](docs/screenshots/apps.png) |
+| **Главная** — рекомендации, погода и плитки | **Приложения** — установленные приложения |
+| [![Магазин RuStore](docs/screenshots/store.png)](docs/screenshots/store.png) | [![Каналы и телепрограмма](docs/screenshots/channels.png)](docs/screenshots/channels.png) |
+| **Магазин RuStore** — каталог и обновления | **Каналы и EPG** — IPTV и телепрограмма |
+| [![Рекомендации](docs/screenshots/recommendations.png)](docs/screenshots/recommendations.png) | [![Шортсы RuTube](docs/screenshots/shorts.png)](docs/screenshots/shorts.png) |
+| **Рекомендации** — подборки из приложений и RuTube | **Шортсы** — вертикальные видео RuTube |
+| [![Любимое](docs/screenshots/favorites.png)](docs/screenshots/favorites.png) | [![Темы оформления](docs/screenshots/themes.png)](docs/screenshots/themes.png) |
+| **Любимое** — каналы авторов RuTube | **Темы оформления** — 8 тем на выбор |
+
 ## Установка
 
 1. Скачай APK из раздела релизов или из шапки темы 4PDA.
