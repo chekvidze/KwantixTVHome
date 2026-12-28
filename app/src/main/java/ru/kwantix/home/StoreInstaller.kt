@@ -149,6 +149,11 @@ object StoreInstaller {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setAppPackageName(app.packageName)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Обновления приложений, установленных из Магазина, ставятся без системного окна.
+                // Для первой установки Android всё равно может вернуть STATUS_PENDING_USER_ACTION.
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
             setSize(total)
         }
         val sessionId = installer.createSession(params)

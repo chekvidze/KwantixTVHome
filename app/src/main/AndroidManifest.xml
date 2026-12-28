@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <!-- Poster art for continue-watching items when an app serves it over http(s). -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Detect the TV LAN address for the Kwantix Remote QR pairing screen. -->
+    <!-- Detect the TV LAN address for the ADB screen and QR-code selection pages. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Multicast lock for udp:// and rtp:// IPTV streams. -->

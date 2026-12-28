@@ -1,11 +1,8 @@
 package ru.kwantix.home
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.net.ConnectivityManager
-import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.Image
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -37,32 +33,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.net.Inet4Address
-import java.net.NetworkInterface
-import java.util.Collections
 
 private data class AdbState(
     val enabled: Boolean,
     val listening: Boolean,
     val port: Int,
-    val ip: String?
+    val ip: String?,
+    val canInstall: Boolean
 )
 
 private fun readAdbSettingEnabled(context: Context): Boolean {
@@ -104,51 +91,6 @@ private fun listeningTcpPorts(): Set<Int> {
     return ports
 }
 
-private fun detectLocalIpv4(context: Context): String? {
-    val candidates = ArrayList<Pair<String, String>>()
-    fun addCandidate(iface: String, ip: String) {
-        if (ip.isNotBlank() && candidates.none { it.second == ip }) {
-            candidates.add(iface to ip)
-        }
-    }
-    try {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val network = cm?.activeNetwork
-        val lp = if (network != null) cm?.getLinkProperties(network) else null
-        lp?.linkAddresses?.forEach { link ->
-            val addr = link.address
-            if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                addCandidate(lp.interfaceName ?: "", addr.hostAddress ?: "")
-            }
-        }
-    } catch (_: Throwable) {
-    }
-    try {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-        if (interfaces != null) {
-            for (nif in Collections.list(interfaces)) {
-                if (!nif.isUp || nif.isLoopback) continue
-                for (addr in Collections.list(nif.inetAddresses)) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        addCandidate(nif.name ?: "", addr.hostAddress ?: "")
-                    }
-                }
-            }
-        }
-    } catch (_: Throwable) {
-    }
-    fun score(pair: Pair<String, String>): Int {
-        val name = pair.first.lowercase()
-        return when {
-            name.startsWith("wlan") -> 0
-            name.startsWith("eth") -> 1
-            name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") -> 2
-            else -> 3
-        }
-    }
-    return candidates.sortedBy { score(it) }.firstOrNull()?.second
-}
-
 private fun adbPropPort(): Int? =
     systemProp("service.adb.tcp.port")?.toIntOrNull()?.takeIf { it in 1..65535 }
         ?: systemProp("persist.adb.tcp.port")?.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -172,43 +114,28 @@ private fun detectAdbState(context: Context): AdbState {
         listening.isNotEmpty() -> listening.firstOrNull { it != 5037 } ?: 5555
         else -> 5555
     }
-    val ip = detectLocalIpv4(context)
+    val ip = favouriteLocalIp(context)
     val isListening = listening.contains(port)
     val enabled = readAdbSettingEnabled(context) || isListening
-    return AdbState(enabled = enabled, listening = isListening, port = port, ip = ip)
-}
-
-private fun generateQrBitmap(content: String, size: Int = 512): Bitmap? {
-    return try {
-        val hints = mapOf(
-            EncodeHintType.MARGIN to 1,
-            EncodeHintType.CHARACTER_SET to "UTF-8",
-            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M
-        )
-        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
-        val pixels = IntArray(size * size)
-        val black = android.graphics.Color.BLACK
-        val white = android.graphics.Color.WHITE
-        for (y in 0 until size) {
-            val row = y * size
-            for (x in 0 until size) {
-                pixels[row + x] = if (matrix[x, y]) black else white
-            }
-        }
-        Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-    } catch (_: Throwable) {
-        null
-    }
+    return AdbState(
+        enabled = enabled,
+        listening = isListening,
+        port = port,
+        ip = ip,
+        canInstall = StoreInstaller.canInstall(context)
+    )
 }
 
 @Composable
-fun PhoneControlScreen(
+fun AdbScreen(
     onOpenDeveloperSettings: () -> Unit,
     onClose: () -> Unit,
     onContentFocused: () -> Unit
 ) {
     val context = LocalContext.current
-    var adb by remember { mutableStateOf(AdbState(false, false, 5555, null)) }
+    var adb by remember {
+        mutableStateOf(AdbState(false, false, 5555, null, false))
+    }
     var loaded by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     val primaryFr = remember { FocusRequester() }
@@ -218,28 +145,6 @@ fun PhoneControlScreen(
             adb = withContext(Dispatchers.IO) { detectAdbState(context.applicationContext) }
             loaded = true
             delay(2_000L)
-        }
-    }
-
-    val qrContent = remember(adb.ip, adb.port) {
-        adb.ip?.let { host ->
-            val builder = StringBuilder("kwantix://connect?host=")
-            builder.append(host)
-            builder.append("&port=").append(adb.port)
-            try {
-                builder.append("&name=").append(java.net.URLEncoder.encode(Build.MODEL ?: "Kwantix TV", "UTF-8"))
-            } catch (_: Throwable) {
-                builder.append("&name=Kwantix%20TV")
-            }
-            builder.append("&v=1")
-            builder.toString()
-        }
-    }
-    val qrBitmap by produceState<Bitmap?>(initialValue = null, qrContent) {
-        value = if (qrContent != null) {
-            withContext(Dispatchers.IO) { generateQrBitmap(qrContent) }
-        } else {
-            null
         }
     }
 
@@ -254,7 +159,7 @@ fun PhoneControlScreen(
         TopBar()
         ScreenHeader(
             title = "Подключение по ADB",
-            subtitle = "Управление ТВ со смартфона · Kwantix Remote"
+            subtitle = "Разрешение на установку из Магазина без запроса в лаунчере"
         )
         if (!loaded) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -274,17 +179,28 @@ fun PhoneControlScreen(
                         onRetry = {
                             refreshTrigger++
                             onContentFocused()
-                        }
+                        },
+                        onClose = onClose
                     )
                 } else {
                     AdbEnabledPanel(
                         adb = adb,
-                        qrBitmap = qrBitmap,
-                        qrContent = qrContent,
                         primaryFr = primaryFr,
                         onRefresh = {
                             refreshTrigger++
                             onContentFocused()
+                        },
+                        onOpenDeveloperSettings = onOpenDeveloperSettings,
+                        onGrantManually = {
+                            if (StoreInstaller.openPermissionSettings(context)) {
+                                onContentFocused()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Не удалось открыть настройки разрешений",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
                         onClose = onClose
                     )
@@ -299,7 +215,8 @@ fun PhoneControlScreen(
 private fun AdbDisabledPanel(
     primaryFr: FocusRequester,
     onOpenDeveloperSettings: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onClose: () -> Unit
 ) {
     Column(
         Modifier
@@ -313,7 +230,7 @@ private fun AdbDisabledPanel(
             StatusChip(text = "ADB выключен", color = KwGold)
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "Чтобы подключить Kwantix Remote, включите отладку ADB на телевизоре",
+                text = "Чтобы выдать разрешение на установку из Магазина, включите отладку ADB на телевизоре",
                 color = KwTextDim,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -339,7 +256,7 @@ private fun AdbDisabledPanel(
         )
         InstructionStep(
             number = "3",
-            text = "Вернитесь на этот экран и нажмите «Проверить снова» — появится QR-код для подключения Kwantix Remote."
+            text = "Вернитесь на этот экран и нажмите «Проверить снова» — появится адрес ТВ и команды для подключения."
         )
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -347,13 +264,22 @@ private fun AdbDisabledPanel(
                 text = "Открыть настройки разработчика",
                 onClick = onOpenDeveloperSettings,
                 primary = true,
+                compact = true,
                 focusRequester = primaryFr
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             PillButton(
                 text = "Проверить снова",
                 onClick = onRetry,
-                primary = false
+                primary = false,
+                compact = true
+            )
+            Spacer(Modifier.width(10.dp))
+            PillButton(
+                text = "Назад",
+                onClick = onClose,
+                primary = false,
+                compact = true
             )
         }
     }
@@ -395,134 +321,206 @@ private fun InstructionStep(number: String, text: String) {
 @Composable
 private fun AdbEnabledPanel(
     adb: AdbState,
-    qrBitmap: Bitmap?,
-    qrContent: String?,
     primaryFr: FocusRequester,
     onRefresh: () -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
+    onGrantManually: () -> Unit,
     onClose: () -> Unit
 ) {
+    val address = adb.ip?.let { "${it}:${adb.port}" }
+    val connectCommand = if (adb.ip != null) {
+        "adb connect ${adb.ip}:${adb.port}"
+    } else {
+        "adb connect <IP ТВ>:${adb.port}"
+    }
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Column(
             Modifier
-                .width(272.dp)
+                .width(250.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(KwSurface)
                 .border(1.dp, kwHairline(0.08f), RoundedCornerShape(24.dp))
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
-            Box(
-                Modifier
-                    .size(236.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val bitmap = qrBitmap
-                if (qrContent != null && bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "QR-код для подключения Kwantix Remote",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
-                } else {
-                    Text(
-                        text = if (adb.ip == null) "Нет сети" else "Готовим QR…",
-                        color = Color(0xFF111113),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
             StatusChip(
                 text = if (adb.listening) "ADB включён" else "ADB включён · порт не найден",
                 color = if (adb.listening) KwGreen else KwGold
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
+            StatusChip(
+                text = if (adb.canInstall) "Разрешение выдано" else "Разрешение не выдано",
+                color = if (adb.canInstall) KwGreen else KwGold
+            )
+            Spacer(Modifier.height(12.dp))
             Text(
-                text = if (adb.ip != null) "${adb.ip}:${adb.port}" else "Подключите ТВ к сети",
+                text = "Адрес ТВ",
                 color = KwTextDim,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = address ?: "Нет сети",
+                color = if (address != null) KwText else KwGold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (address == null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Подключите ТВ к Wi‑Fi или Ethernet — тогда появится адрес для adb connect.",
+                    color = KwTextDim,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            } else if (adb.canInstall) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Можно устанавливать приложения из Магазина.",
+                    color = KwGreen,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
 
         Column(Modifier.weight(1f)) {
             Text(
-                text = "Подключение по QR-коду",
+                text = "Выдача разрешения через ADB",
                 color = KwText,
-                fontSize = 22.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "Для управления ТВ скачайте приложение Kwantix Remote",
-                color = KwText,
-                fontSize = 18.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "1. Установите Kwantix Remote на смартфон.\n" +
-                    "2. В приложении откройте «Мой дом» → «Подключить ТВ по QR» и отсканируйте этот код.\n" +
-                    "3. При первом подключении на экране ТВ появится запрос доступа — выберите «Разрешить».",
-                color = KwText.copy(alpha = 0.92f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                text = "Подключитесь к ТВ с телефона или компьютера в той же сети и выполните команды:",
+                color = KwTextDim,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = "Телефону не нужно подключаться к Wi‑Fi телевизора. Устройства должны быть в одной сети: например, включите точку доступа на телефоне и подключите к ней ТВ по Wi‑Fi.",
-                color = KwTextDim,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
+            AdbCommandRow(
+                number = "1",
+                caption = "Подключение к ТВ",
+                command = connectCommand
             )
-            if (adb.ip == null) {
-                Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
+            AdbCommandRow(
+                number = "2",
+                caption = "Разрешение на установку из Магазина",
+                command = "adb shell appops set ${BuildConfig.APPLICATION_ID} REQUEST_INSTALL_PACKAGES allow"
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "После второй команды нажмите «Проверить снова» — Магазин перестанет спрашивать разрешение в лаунчере. Обновления приложений, установленных из Магазина, ставятся без системного окна; при первой установке Android может показать своё подтверждение.",
+                color = KwTextDim,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp
+            )
+            if (!adb.listening) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Сейчас у телевизора нет сети — подключите его к Wi‑Fi или Ethernet (можно к точке доступа смартфона), затем нажмите «Обновить».",
+                    text = "ADB включён, но сетевой порт ${adb.port} не найден. В настройках разработчика включите «Отладка по сети» (ADB over network) и нажмите «Проверить снова».",
                     color = KwGold,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            } else if (!adb.listening) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "ADB включён, но сетевой порт ${adb.port} не найден. В настройках разработчика включите «Отладка по сети» (ADB over network) и нажмите «Обновить».",
-                    color = KwGold,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
-                    text = "Обновить",
+                    text = "Проверить снова",
                     onClick = onRefresh,
                     primary = true,
+                    compact = true,
                     focusRequester = primaryFr
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 PillButton(
                     text = "Назад",
                     onClick = onClose,
-                    primary = false
+                    primary = false,
+                    compact = true
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!adb.canInstall) {
+                    PillButton(
+                        text = "Разрешить вручную",
+                        onClick = onGrantManually,
+                        primary = false,
+                        compact = true
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                PillButton(
+                    text = "Настройки разработчика",
+                    onClick = onOpenDeveloperSettings,
+                    primary = false,
+                    compact = true
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdbCommandRow(
+    number: String,
+    caption: String,
+    command: String
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(kwHairline(0.06f))
+            .border(1.dp, kwHairline(0.08f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(50))
+                .background(kwHairline(0.10f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number,
+                color = KwText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = caption,
+                color = KwTextDim,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = command,
+                color = KwText,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

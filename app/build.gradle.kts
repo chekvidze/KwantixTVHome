@@ -39,8 +39,8 @@ android {
         applicationId = "ru.kwantix.home"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "1.0.46"
+        versionCode = 48
+        versionName = "1.0.47"
         // Оставляем только нужные языки: меньше resources.arsc и res/.
         resourceConfigurations += listOf("ru", "en")
     }
@@ -107,7 +107,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
-    // QR generation for the Kwantix Remote TV pairing screen.
+    // QR generation for RuTube channel and hashtag selection screens.
     implementation("com.google.zxing:core:3.5.3")
 }
 

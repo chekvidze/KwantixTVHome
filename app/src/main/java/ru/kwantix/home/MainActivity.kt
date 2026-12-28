@@ -141,7 +141,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
     var favPlaying by remember { mutableStateOf<FavPlayRequest?>(null) }
     var favFocusTick by remember { mutableIntStateOf(0) }
     var showPlaylists by remember { mutableStateOf(false) }
-    var showPhoneControl by remember { mutableStateOf(false) }
+    var showAdbSettings by remember { mutableStateOf(false) }
     var showFavouriteManager by remember { mutableStateOf(false) }
     var showShortsFilter by remember { mutableStateOf(false) }
     var storeDetailRequest by remember { mutableStateOf<StoreApp?>(null) }
@@ -381,7 +381,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
             favPlaying = null
             favFocusTick = 0
             showPlaylists = false
-            showPhoneControl = false
+            showAdbSettings = false
             showFavouriteManager = false
             showShortsFilter = false
             storeDetailRequest = null
@@ -493,7 +493,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
         appMenu == null && channelMenu == null && renameTarget == null &&
         pinDialog == null && bannerTarget == null &&
         !showUsageDialog && !sidebarFocused &&
-        !showPlaylists && !showPhoneControl && !showFavouriteManager && !showShortsFilter
+        !showPlaylists && !showAdbSettings && !showFavouriteManager && !showShortsFilter
 
     LaunchedEffect(screen, showScreensaver, screensaverAllowed) {
         if (screen != Screen.Home || showScreensaver || !screensaverAllowed) return@LaunchedEffect
@@ -510,8 +510,8 @@ fun KwantixHomeApp(homeResetTick: Int) {
     BackHandler(enabled = playingChannel == null && favPlaying == null) {
         if (showShortsFilter) {
             showShortsFilter = false
-        } else if (showPhoneControl) {
-            showPhoneControl = false
+        } else if (showAdbSettings) {
+            showAdbSettings = false
         } else if (showFavouriteManager) {
             showFavouriteManager = false
         } else if (showPlaylists) {
@@ -706,9 +706,9 @@ fun KwantixHomeApp(homeResetTick: Int) {
                         onContentFocused = {}
                     )
                     Screen.Settings -> when {
-                        showPhoneControl -> PhoneControlScreen(
+                        showAdbSettings -> AdbScreen(
                             onOpenDeveloperSettings = openDeveloperSettings,
-                            onClose = { showPhoneControl = false },
+                            onClose = { showAdbSettings = false },
                             onContentFocused = {}
                         )
                         showPlaylists -> PlaylistManagerScreen(
@@ -743,7 +743,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                                 parentalUnlockedAt = 0L
                             },
                             onOpenChannelSettings = { showPlaylists = true },
-                            onOpenPhoneControlSettings = { showPhoneControl = true },
+                            onOpenAdbSettings = { showAdbSettings = true },
                             onOpenFavouriteSettings = { showFavouriteManager = true },
                             onOpenShortsFilterSettings = { showShortsFilter = true },
                             onOpenUsageSettings = openUsageSettings,
@@ -776,7 +776,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                 channelMenu = null
                 reorderStartPkg = null
                 showPlaylists = false
-                showPhoneControl = false
+                showAdbSettings = false
                 showFavouriteManager = false
                 showShortsFilter = false
                 storeDetailRequest = null
@@ -1032,7 +1032,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
             onOpenChannelSettings = {
                 playingChannel = null
                 screenName = Screen.Settings.name
-                showPhoneControl = false
+                showAdbSettings = false
                 showFavouriteManager = false
                 showShortsFilter = false
                 showPlaylists = true

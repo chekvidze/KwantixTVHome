@@ -65,7 +65,7 @@ fun SettingsScreen(
     parentalHasPin: Boolean,
     onParentalChanged: () -> Unit,
     onOpenChannelSettings: () -> Unit,
-    onOpenPhoneControlSettings: () -> Unit,
+    onOpenAdbSettings: () -> Unit,
     onOpenFavouriteSettings: () -> Unit,
     onOpenShortsFilterSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
@@ -162,13 +162,18 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(10.dp))
             val adbEnabled = isAdbEnabled(context)
+            val installAllowed = StoreInstaller.canInstall(context)
             SettingRow(
                 title = "Подключение по ADB",
-                description = "Kwantix Remote: QR-код для управления ТВ со смартфона и включение отладки ADB",
-                status = if (adbEnabled) "ADB включён" else "ADB выключен",
-                statusColor = if (adbEnabled) KwGreen else KwGold,
+                description = "Выдать через ADB разрешение на установку из Магазина — без диалога «Разрешить установку?» в лаунчере",
+                status = when {
+                    installAllowed -> "Разрешение выдано"
+                    adbEnabled -> "ADB включён"
+                    else -> "ADB выключен"
+                },
+                statusColor = if (installAllowed) KwGreen else KwGold,
                 actionLabel = "Открыть",
-                onClick = onOpenPhoneControlSettings,
+                onClick = onOpenAdbSettings,
                 onFocused = onContentFocused
             )
             Spacer(Modifier.height(10.dp))
