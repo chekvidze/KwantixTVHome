@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Политика конфиденциальности — Kwantix TV Home</title>
+  <meta name="description" content="Как Kwantix TV Home обрабатывает данные: без рекламы и аналитики, данные хранятся на устройстве.">
+  <meta name="theme-color" content="#07060e">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="index, follow">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Kwantix TV Home — на главную">
+        <img src="assets/icon-64.png" width="40" height="40" alt="">
+        <span class="brand-text">
+          <span class="brand-name">Kwantix</span>
+          <span class="brand-sub">TV Home</span>
+        </span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Открыть меню">
+        <span></span><span></span><span></span>
+      </button>
+
+      <nav class="nav" id="primary-nav" aria-label="Основная навигация">
+        <a href="index.html#features">Возможности</a>
+        <a href="index.html#screenshots">Скриншоты</a>
+        <a href="index.html#install">Установка</a>
+        <a href="privacy.html" aria-current="page">Приватность</a>
+        <a class="nav-github" href="https://github.com/chekvidze/KwantixTVHome" target="_blank" rel="noopener">
+          GitHub
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container">
+        <p class="kicker">Kwantix TV Home</p>
+        <h1>Политика конфиденциальности</h1>
+        <p class="lead">Коротко: рекламы и аналитики нет, данные хранятся на устройстве. Ниже — подробнее.</p>
+      </div>
+    </section>
+
+    <article class="container prose">
+      <p>Актуально для версии 1.0.47 (versionCode 48). Последнее обновление: 28 декабря 2026 г.</p>
+
+      <h2>1. Общие сведения</h2>
+      <p>Kwantix TV Home (пакет <code>ru.kwantix.home</code>) — лаунчер для Android TV с русским интерфейсом. Приложение не содержит рекламы и аналитики. Разработчик не собирает, не хранит и не передаёт персональные данные пользователей.</p>
+
+      <h2>2. Что хранится на устройстве</h2>
+      <p>Настройки и пользовательские данные остаются локально на телевизоре или ТВ-приставке:</p>
+      <ul>
+        <li>настройки интерфейса и выбранная тема;</li>
+        <li>плитки приложений, скрытые приложения и баннеры;</li>
+        <li>история «Досмотреть»;</li>
+        <li>IPTV-плейлисты, категории и программа передач (EPG);</li>
+        <li>избранные каналы и фильтры шортсов;</li>
+        <li>PIN родительского контроля.</li>
+      </ul>
+      <p>Эти данные не отправляются разработчику и не используются для рекламы или аналитики.</p>
+
+      <h2>3. Сетевые запросы</h2>
+      <p>Доступ к интернету используется только для работы функций приложения:</p>
+      <ul>
+        <li>погода — сервис Gismeteo;</li>
+        <li>каталог, поиск, обновления и загрузка приложений — RuStore;</li>
+        <li>шортсы, рекомендации и каналы авторов — RuTube;</li>
+        <li>IPTV-потоки и EPG — по адресам, которые пользователь указал самостоятельно;</li>
+        <li>локальная сеть — для QR-кодов и подключения по ADB.</li>
+      </ul>
+      <p>Сторонние сервисы получают только те запросы, которые нужны для работы соответствующей функции, и обрабатывают их по своим правилам.</p>
+
+      <h2>4. Разрешения Android</h2>
+      <ul>
+        <li><strong>Список приложений</strong> — работа лаунчера и плитки приложений.</li>
+        <li><strong>Статистика использования</strong> — по желанию: частота запусков.</li>
+        <li><strong>ТВ-списки</strong> — по желанию: строка «Досмотреть».</li>
+        <li><strong>Интернет</strong> — погода, RuStore, RuTube и IPTV.</li>
+        <li><strong>Сеть и Wi-Fi</strong> — локальный адрес для ADB и QR-кодов.</li>
+        <li><strong>Multicast</strong> — IPTV-потоки <code>udp://</code> и <code>rtp://</code>.</li>
+        <li><strong>Установка неизвестных приложений</strong> — Магазин.</li>
+      </ul>
+      <p>Разрешения можно отозвать в настройках Android; после этого часть функций может стать недоступной.</p>
+
+      <h2>5. IPTV и сторонний контент</h2>
+      <p>В сборке нет предустановленных IPTV-плейлистов: пользователь подключает их сам. Приложение не размещает и не распространяет телеканалы или видео — оно только воспроизводит то, что указал пользователь, и открывает сервисы RuStore и RuTube.</p>
+
+      <h2>6. Дети и родительский контроль</h2>
+      <p>Приложение не предназначено специально для детей. Пользователь может настроить PIN на каналы 18+. Рекламы и аналитики, в том числе ориентированных на детей, в приложении нет.</p>
+
+      <h2>7. Изменения</h2>
+      <p>Если обработка данных изменится, этот документ будет обновлён вместе с релизом приложения.</p>
+
+      <h2>8. Вопросы</h2>
+      <p>Вопросы и замечания можно отправить в <a href="https://github.com/chekvidze/KwantixTVHome/issues" target="_blank" rel="noopener">GitHub Issues</a>. Сообщения об уязвимостях — по правилам из <a href="https://github.com/chekvidze/KwantixTVHome/blob/master/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>.</p>
+
+      <p><a class="text-link" href="index.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></svg>
+        Вернуться на главную
+      </a></p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/icon-64.png" width="34" height="34" alt="">
+        <span>© 2026 Kwantix (chekvidze)</span>
+      </div>
+      <nav class="footer-nav" aria-label="Ссылки в подвале">
+        <a href="https://github.com/chekvidze/KwantixTVHome" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://gitverse.ru/chekvidze/KwantixTVHome" target="_blank" rel="noopener">GitVerse</a>
+        <a href="https://github.com/chekvidze/KwantixTVHome/releases" target="_blank" rel="noopener">Релизы</a>
+        <a href="privacy.html">Конфиденциальность</a>
+        <a href="https://github.com/chekvidze/KwantixTVHome/blob/master/LICENSE" target="_blank" rel="noopener">Лицензия</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
