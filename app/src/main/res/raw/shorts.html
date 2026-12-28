@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+<title>Фильтр шортсов — Kwantix TV</title>
+<style>
+:root {
+  --bg: #0b0b0c;
+  --bg2: #101012;
+  --panel: #151517;
+  --surface: #1b1b1d;
+  --surface2: #2b2b2e;
+  --border: #343438;
+  --text: #f5f5f7;
+  --dim: #b3b3b8;
+  --muted: #7d7d84;
+  --gold: #ffc857;
+  --green: #5ad469;
+  --red: #ff5c5c;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: linear-gradient(180deg, #101012 0%, #0b0b0c 40%, #08080a 100%);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  min-height: 100vh;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  font-size: 15px;
+  line-height: 1.35;
+}
+header.top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 16px;
+  background: rgba(11, 11, 12, .88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255,255,255,.06);
+}
+.logo {
+  width: 40px; height: 40px; border-radius: 13px;
+  background: var(--surface2);
+  display: grid; place-items: center;
+  font-weight: 900; font-size: 21px; position: relative; flex: none;
+}
+.logo::after {
+  content: ""; position: absolute; right: 6px; top: 6px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--gold);
+}
+.head-text { min-width: 0; flex: 1; }
+.head-text h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.2px; }
+.head-text p { margin: 1px 0 0; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.counter {
+  flex: none; font-size: 12px; font-weight: 700; color: var(--dim);
+  border: 1px solid var(--border); background: var(--surface);
+  border-radius: 999px; padding: 6px 10px; white-space: nowrap;
+}
+.counter.full { color: var(--gold); border-color: rgba(255,200,87,.45); background: rgba(255,200,87,.10); }
+main { max-width: 760px; margin: 0 auto; padding: 14px 14px 0; }
+.panel {
+  background: var(--panel); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 18px; padding: 14px;
+}
+.search { display: flex; gap: 8px; }
+.search input {
+  flex: 1; min-width: 0; height: 48px; border-radius: 13px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 0 13px; font-size: 16px; outline: none; font-family: inherit;
+  -webkit-appearance: none; appearance: none;
+}
+.search input::placeholder { color: var(--muted); }
+.search input:focus { border-color: #fff; }
+.search button {
+  height: 48px; padding: 0 16px; border-radius: 13px; border: 0;
+  background: #fff; color: #111113; font-weight: 800; font-size: 15px;
+  font-family: inherit; cursor: pointer; flex: none;
+}
+.search button:disabled { opacity: .55; }
+.hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.msg { margin-top: 10px; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+.msg.info { background: var(--surface); color: var(--dim); }
+.msg.ok { background: rgba(90,212,105,.12); color: var(--green); }
+.msg.err { background: rgba(255,92,92,.12); color: var(--red); }
+.section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 18px 2px 8px;
+}
+.section-head h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.section-head small { color: var(--muted); font-size: 12px; }
+.linkbtn {
+  border: 0; background: transparent; color: var(--dim); font-size: 12px;
+  font-weight: 700; font-family: inherit; cursor: pointer; padding: 6px 8px;
+  border-radius: 9px;
+}
+.linkbtn:active { background: var(--surface); }
+.linkbtn:disabled { opacity: .5; cursor: default; }
+.list { display: flex; flex-direction: column; gap: 8px; }
+.item {
+  display: flex; align-items: center; gap: 11px;
+  background: var(--panel); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 16px; padding: 10px 11px;
+}
+.grow { flex: 1; min-width: 0; }
+.name { font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions { flex: none; }
+.btn {
+  border: 0; border-radius: 11px; padding: 9px 13px; font-size: 13px;
+  font-weight: 800; font-family: inherit; cursor: pointer; white-space: nowrap;
+  transition: transform .08s, opacity .15s;
+}
+.btn:active { transform: scale(.96); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.remove { background: transparent; color: var(--red); border: 1px solid rgba(255,92,92,.4); }
+.empty {
+  padding: 22px 14px; text-align: center; color: var(--muted); font-size: 13px;
+  border: 1px dashed var(--border); border-radius: 16px;
+}
+.more {
+  width: 100%; margin-top: 10px; height: 44px; border-radius: 13px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer;
+}
+.more.clear { color: var(--red); border-color: rgba(255,92,92,.35); background: rgba(255,92,92,.06); }
+.more:disabled { opacity: .55; cursor: default; }
+.tagcloud { display: flex; flex-wrap: wrap; gap: 8px; }
+.tagcloud .empty { width: 100%; border: 0; padding: 14px 6px; }
+.tag {
+  border: 1px solid rgba(255,255,255,.10); background: var(--surface);
+  color: var(--text); border-radius: 999px; padding: 8px 13px;
+  font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer;
+  transition: transform .08s, opacity .15s;
+}
+.tag:active { transform: scale(.96); }
+.tag.on { background: rgba(90,212,105,.16); border-color: rgba(90,212,105,.5); color: var(--green); }
+.tag:disabled { opacity: .5; cursor: default; }
+.spinner {
+  width: 18px; height: 18px; border-radius: 50%; display: inline-block;
+  border: 2px solid rgba(255,255,255,.2); border-top-color: #fff;
+  animation: spin .8s linear infinite; vertical-align: -4px; margin-right: 8px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.toast {
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 30;
+  max-width: min(92vw, 460px); width: max-content;
+  background: #f5f5f7; color: #111113; font-weight: 700; font-size: 13px;
+  padding: 10px 16px; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  text-align: center;
+}
+.toast.err { background: #ff5c5c; color: #fff; }
+.toast[hidden] { display: none; }
+footer { max-width: 760px; margin: 20px auto 0; padding: 0 16px; color: var(--muted); font-size: 11px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo">K</div>
+  <div class="head-text">
+    <h1>Фильтр шортсов</h1>
+    <p>Хештеги для ленты «Шортсы» на телевизоре Kwantix</p>
+  </div>
+  <div class="counter" id="counter">0 из 30</div>
+</header>
+<main>
+  <section class="panel">
+    <form class="search" id="addForm" autocomplete="off">
+      <input id="tag" type="text" placeholder="Хештег: котики или котики, юмор" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Хештег">
+      <button id="addBtn" type="submit">Добавить</button>
+    </form>
+    <div class="hint">Можно ввести несколько хештегов через пробел или запятую. Решётка # добавится сама, регистр не важен.</div>
+    <div class="msg" id="msg" hidden></div>
+  </section>
+
+  <div class="section-head">
+    <h2>Выбранные хештеги</h2>
+    <small id="selectedMeta">без фильтра</small>
+  </div>
+  <div class="list" id="selected"></div>
+  <button class="more clear" id="clearBtn" type="button" hidden>Очистить все хештеги</button>
+
+  <div class="section-head">
+    <h2>Популярные хештеги</h2>
+    <button class="linkbtn" id="refreshTags" type="button">Обновить</button>
+  </div>
+  <section class="panel">
+    <div class="tagcloud" id="popular"></div>
+    <button class="more" id="moreTags" type="button" hidden>Показать ещё</button>
+  </section>
+</main>
+<footer>Фильтр применяется к разделу «Шортсы» на телевизоре. Без выбранных хештегов показываются рекомендации RuTube.</footer>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+  var MAX = 30;
+  var REVEAL_FIRST = 20;
+  var hashtags = [];
+  var tags = [];
+  var tagsLoaded = false;
+  var tagsBusy = false;
+  var tagsError = '';
+  var showAllTags = false;
+  var busy = false;
+  var toastTimer = null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function toast(text, isError) {
+    var el = $('toast');
+    el.textContent = text;
+    el.className = 'toast' + (isError ? ' err' : '');
+    el.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 2800);
+  }
+
+  function showMsg(text, kind) {
+    var el = $('msg');
+    if (!text) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.className = 'msg ' + (kind || 'info');
+    el.textContent = text;
+  }
+
+  function api(path, options) {
+    return fetch(path, options).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+        if (!data) throw new Error('Ошибка сервера (' + res.status + ')');
+        if (!res.ok && !data.error) throw new Error('Ошибка сервера (' + res.status + ')');
+        return data;
+      });
+    });
+  }
+
+  function renderCounter() {
+    var el = $('counter');
+    el.textContent = hashtags.length + ' из ' + MAX;
+    el.className = 'counter' + (hashtags.length >= MAX ? ' full' : '');
+  }
+
+  function renderSelected() {
+    var meta = $('selectedMeta');
+    meta.textContent = hashtags.length ? ('выбрано ' + hashtags.length + ' из ' + MAX) : 'без фильтра';
+    var clear = $('clearBtn');
+    clear.hidden = !hashtags.length;
+    clear.disabled = busy;
+    var box = $('selected');
+    if (!hashtags.length) {
+      box.innerHTML = '<div class="empty">Фильтр не задан — показываются рекомендации RuTube. Добавьте хештег выше или выберите из популярных.</div>';
+      return;
+    }
+    box.innerHTML = hashtags.map(function (tag) {
+      return '<div class="item">' +
+        '<div class="grow"><div class="name">#' + esc(tag) + '</div></div>' +
+        '<div class="actions"><button class="btn remove" type="button" data-remove="' + esc(tag) + '"' + (busy ? ' disabled' : '') + '>Убрать</button></div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderPopular() {
+    var box = $('popular');
+    var refresh = $('refreshTags');
+    var more = $('moreTags');
+    refresh.disabled = tagsBusy;
+    refresh.textContent = tagsBusy ? 'Обновляем…' : 'Обновить';
+    if (!tags.length) {
+      more.hidden = true;
+      if (tagsBusy) {
+        box.innerHTML = '<div class="empty"><span class="spinner"></span>Собираем популярные хештеги…</div>';
+      } else if (!tagsLoaded) {
+        box.innerHTML = '<div class="empty">Загружаем популярные хештеги…</div>';
+      } else if (tagsError) {
+        box.innerHTML = '<div class="empty">' + esc(tagsError) + '</div>';
+      } else {
+        box.innerHTML = '<div class="empty">Популярных хештегов пока нет — введите свой выше.</div>';
+      }
+      return;
+    }
+    var shown = showAllTags ? tags.length : Math.min(tags.length, REVEAL_FIRST);
+    box.innerHTML = tags.slice(0, shown).map(function (tag) {
+      var on = hashtags.indexOf(tag) >= 0;
+      return '<button class="tag' + (on ? ' on' : '') + '" type="button" data-tag="' + esc(tag) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' + ((busy || tagsBusy) ? ' disabled' : '') + '>' +
+        (on ? '✓ ' : '') + '#' + esc(tag) + '</button>';
+    }).join('');
+    more.hidden = !(tags.length > REVEAL_FIRST && !showAllTags);
+    more.disabled = tagsBusy;
+    more.textContent = 'Показать ещё (' + (tags.length - REVEAL_FIRST) + ')';
+  }
+
+  function renderAll() {
+    renderCounter();
+    renderSelected();
+    renderPopular();
+    $('addBtn').disabled = busy;
+  }
+
+  function addTags(raw) {
+    if (busy) return;
+    var q = String(raw == null ? '' : raw).trim();
+    if (!q) {
+      showMsg('Введите хештег', 'err');
+      $('tag').focus();
+      return;
+    }
+    busy = true;
+    renderAll();
+    api('/api/shorts/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hashtags: q })
+    }).then(function (data) {
+      if (Array.isArray(data.hashtags)) hashtags = data.hashtags;
+      var added = Number(data.added) || 0;
+      busy = false;
+      if (data.ok || added > 0) {
+        if ($('tag').value.trim() === q) $('tag').value = '';
+        showMsg('', 'info');
+      }
+      if (data.ok) {
+        toast(added > 1 ? ('Добавлено хештегов: ' + added) : 'Хештег добавлен', false);
+      } else {
+        var err = data.error || 'Не удалось добавить хештег';
+        showMsg(err, 'err');
+        toast(err, true);
+      }
+      renderAll();
+    }).catch(function (err) {
+      busy = false;
+      var msg = err.message || 'Не удалось добавить хештег';
+      showMsg(msg, 'err');
+      toast(msg, true);
+      renderAll();
+    });
+  }
+
+  function removeTag(tag) {
+    if (busy || !tag) return;
+    busy = true;
+    renderAll();
+    api('/api/shorts/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hashtag: tag })
+    }).then(function (data) {
+      if (Array.isArray(data.hashtags)) hashtags = data.hashtags;
+      busy = false;
+      if (data.ok) {
+        showMsg('', 'info');
+        toast('Хештег #' + tag + ' убран', false);
+      } else {
+        toast(data.error || 'Не удалось убрать хештег', true);
+      }
+      renderAll();
+    }).catch(function (err) {
+      busy = false;
+      toast(err.message || 'Не удалось убрать хештег', true);
+      renderAll();
+    });
+  }
+
+  function clearAll() {
+    if (busy || !hashtags.length) return;
+    if (!window.confirm('Убрать все хештеги из фильтра?')) return;
+    busy = true;
+    renderAll();
+    api('/api/shorts/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    }).then(function (data) {
+      if (Array.isArray(data.hashtags)) hashtags = data.hashtags;
+      busy = false;
+      showMsg('', 'info');
+      toast(data.ok ? 'Фильтр очищен' : (data.error || 'Не удалось очистить фильтр'), !data.ok);
+      renderAll();
+    }).catch(function (err) {
+      busy = false;
+      toast(err.message || 'Не удалось очистить фильтр', true);
+      renderAll();
+    });
+  }
+
+  function loadState() {
+    if (busy) return;
+    api('/api/shorts/state').then(function (data) {
+      if (!data || !Array.isArray(data.hashtags)) return;
+      var changed = data.hashtags.join('\n') !== hashtags.join('\n');
+      hashtags = data.hashtags;
+      if (changed) renderAll();
+    }).catch(function () {});
+  }
+
+  function loadTags(refresh) {
+    if (tagsBusy) return;
+    tagsBusy = true;
+    tagsError = '';
+    renderAll();
+    api('/api/shorts/tags' + (refresh ? '?refresh=1' : '')).then(function (data) {
+      tags = Array.isArray(data.tags) ? data.tags : [];
+      tagsBusy = false;
+      tagsLoaded = true;
+      if (refresh) toast('Популярные хештеги обновлены', false);
+      renderAll();
+    }).catch(function (err) {
+      tagsBusy = false;
+      tagsLoaded = true;
+      tagsError = err.message || 'Не удалось загрузить популярные хештеги';
+      renderAll();
+      toast(tagsError, true);
+    });
+  }
+
+  $('addForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    addTags($('tag').value);
+  });
+
+  $('selected').addEventListener('click', function (ev) {
+    var target = ev.target;
+    var btn = target && target.closest ? target.closest('[data-remove]') : null;
+    if (!btn || btn.disabled) return;
+    removeTag(btn.getAttribute('data-remove'));
+  });
+
+  $('clearBtn').addEventListener('click', clearAll);
+
+  $('popular').addEventListener('click', function (ev) {
+    var target = ev.target;
+    var btn = target && target.closest ? target.closest('[data-tag]') : null;
+    if (!btn || btn.disabled || busy) return;
+    var tag = btn.getAttribute('data-tag');
+    if (!tag) return;
+    if (hashtags.indexOf(tag) >= 0) removeTag(tag); else addTags(tag);
+  });
+
+  $('moreTags').addEventListener('click', function () {
+    showAllTags = true;
+    renderPopular();
+  });
+
+  $('refreshTags').addEventListener('click', function () {
+    loadTags(true);
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !busy) loadState();
+  });
+
+  renderAll();
+  loadState();
+  loadTags(false);
+  setInterval(loadState, 3000);
+})();
+</script>
+</body>
+</html>

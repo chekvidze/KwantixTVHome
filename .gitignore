@@ -1,0 +1,20 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+app/build/
+.idea/
+*.iml
+local.properties
+
+# Ключи подписи и пароли
+keystore/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# Логи, архивы и собранные APK
+*.log
+*.apk
+*.aab
