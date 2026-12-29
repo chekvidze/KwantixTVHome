@@ -94,6 +94,9 @@ fun StoreScreen(
     var forceNext by remember { mutableStateOf(false) }
     var permissionDialogApp by remember { mutableStateOf<StoreApp?>(null) }
     var awaitingPermissionApp by remember { mutableStateOf<StoreApp?>(null) }
+    // ADB включён, но подключиться не удалось (например, нет «Отладки по сети»):
+    // тогда предлагаем обычное разрешение неизвестных источников.
+    var adbUnavailable by remember { mutableStateOf(false) }
     val ruStoreInstalled = remember(refreshKey, refreshNonce) {
         RuStoreRepository.isRuStoreInstalled(context)
     }
@@ -131,15 +134,16 @@ fun StoreScreen(
     val installed = remember(refreshKey, refreshNonce, detailApp == null) {
         RuStoreRepository.installedVersions(context)
     }
-    val canInstall = remember(refreshKey, refreshNonce, installState?.stage) {
-        StoreInstaller.canInstall(context)
+    val canInstall = remember(refreshKey, refreshNonce, installState?.stage, adbUnavailable) {
+        StoreInstaller.canInstall(context) || (!adbUnavailable && isAdbEnabled(context))
     }
 
     // Возврат из настроек: если разрешение выдано, продолжаем отложенную установку.
     LaunchedEffect(refreshKey) {
+        adbUnavailable = false
         val waiting = awaitingPermissionApp ?: return@LaunchedEffect
         awaitingPermissionApp = null
-        if (StoreInstaller.canInstall(context)) {
+        if (StoreInstaller.canInstallOrAdb(context)) {
             if (StoreInstaller.state.value?.stage?.isActive() == true) {
                 Toast.makeText(
                     context,
@@ -167,9 +171,12 @@ fun StoreScreen(
         } else if (sawActive) {
             sawActive = false
             if (st.stage == InstallStage.DONE) {
+                adbUnavailable = false
                 RuStoreRepository.invalidateUpdates()
                 refreshNonce++
                 onAppsChanged()
+            } else if (st.stage == InstallStage.FAILED && st.message == ADB_UNAVAILABLE_MESSAGE) {
+                adbUnavailable = true
             }
         }
     }
@@ -261,7 +268,7 @@ fun StoreScreen(
     }
 
     val startInstall: (StoreApp) -> Unit = { app ->
-        if (!StoreInstaller.canInstall(context)) {
+        if (!canInstall) {
             awaitingPermissionApp = null
             permissionDialogApp = app
         } else if (StoreInstaller.state.value?.stage?.isActive() == true) {
@@ -401,7 +408,7 @@ fun StoreScreen(
     permissionDialogApp?.let { app ->
         KwDialog(
             title = "Разрешить установку?",
-            message = "Чтобы установить «${app.name}», разрешите Kwantix TV Home устанавливать неизвестные приложения. Откроются настройки — включите переключатель и вернитесь в лаунчер: установка продолжится автоматически. Разрешение также можно выдать через ADB в Настройках → «Подключение по ADB».",
+            message = "Чтобы установить «${app.name}», разрешите Kwantix TV Home устанавливать неизвестные приложения — включите переключатель в настройках и вернитесь в лаунчер: установка продолжится автоматически. Если на ТВ включена «Отладка по сети» (ADB), разрешение не нужно: лаунчер установит приложение через ADB в Настройках → «Подключение по ADB».",
             primaryText = "Открыть настройки",
             onPrimary = {
                 permissionDialogApp = null

@@ -39,8 +39,8 @@ android {
         applicationId = "ru.kwantix.home"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "1.0.49"
+        versionCode = 51
+        versionName = "1.0.50"
         // Оставляем только нужные языки: меньше resources.arsc и res/.
         resourceConfigurations += listOf("ru", "en")
     }
@@ -109,6 +109,12 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     // QR generation for RuTube channel and hashtag selection screens.
     implementation("com.google.zxing:core:3.5.3")
+    // Прямое подключение к локальному adbd на ТВ для установки APK через консоль.
+    implementation("dev.mobile:dadb:2.0.0") {
+        exclude(group = "com.squareup.okio", module = "okio")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+    }
+    implementation("com.squareup.okio:okio-jvm:3.16.4")
 }
 
 configurations.all {

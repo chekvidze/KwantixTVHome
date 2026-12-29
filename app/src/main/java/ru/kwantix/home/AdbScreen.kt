@@ -1,7 +1,6 @@
 package ru.kwantix.home
 
 import android.content.Context
-import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,13 +32,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -51,58 +50,6 @@ private data class AdbState(
     val ip: String?,
     val canInstall: Boolean
 )
-
-private fun readAdbSettingEnabled(context: Context): Boolean {
-    return try {
-        Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) != 0
-    } catch (_: Throwable) {
-        false
-    }
-}
-
-private fun systemProp(name: String): String? {
-    return try {
-        val clazz = Class.forName("android.os.SystemProperties")
-        val get = clazz.getMethod("get", String::class.java)
-        (get.invoke(null, name) as? String)?.trim()?.takeIf { it.isNotEmpty() }
-    } catch (_: Throwable) {
-        null
-    }
-}
-
-private fun listeningTcpPorts(): Set<Int> {
-    val ports = HashSet<Int>()
-    for (path in listOf("/proc/net/tcp", "/proc/net/tcp6")) {
-        try {
-            val lines = File(path).readLines()
-            for (i in 1 until lines.size) {
-                val parts = lines[i].trim().split(Regex("\\s+"))
-                if (parts.size < 4) continue
-                if (!parts[3].equals("0A", ignoreCase = true)) continue
-                val local = parts[1]
-                val colon = local.lastIndexOf(':')
-                if (colon < 0) continue
-                val port = local.substring(colon + 1).toIntOrNull(16) ?: continue
-                if (port in 1..65535) ports.add(port)
-            }
-        } catch (_: Throwable) {
-        }
-    }
-    return ports
-}
-
-private fun adbPropPort(): Int? =
-    systemProp("service.adb.tcp.port")?.toIntOrNull()?.takeIf { it in 1..65535 }
-        ?: systemProp("persist.adb.tcp.port")?.toIntOrNull()?.takeIf { it in 1..65535 }
-
-/** ADB включён: либо это видно в настройках, либо уже открыт сетевой порт отладки. */
-internal fun isAdbEnabled(context: Context): Boolean {
-    if (readAdbSettingEnabled(context)) return true
-    val listening = listeningTcpPorts()
-    if (listening.contains(5555)) return true
-    val propPort = adbPropPort() ?: return false
-    return listening.contains(propPort)
-}
 
 private fun detectAdbState(context: Context): AdbState {
     val listening = listeningTcpPorts()
@@ -138,6 +85,9 @@ fun AdbScreen(
     }
     var loaded by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var probeTrigger by remember { mutableIntStateOf(0) }
+    var probeChecking by remember { mutableStateOf(false) }
+    var probeResult by remember { mutableStateOf<AdbProbeResult?>(null) }
     val primaryFr = remember { FocusRequester() }
 
     LaunchedEffect(refreshTrigger) {
@@ -146,6 +96,19 @@ fun AdbScreen(
             loaded = true
             delay(2_000L)
         }
+    }
+
+    // Проверяем подключение к локальному ADB, когда экран открыт и ADB включён.
+    // При первом подключении на ТВ появится системный запрос на подтверждение ключа.
+    LaunchedEffect(probeTrigger, loaded, adb.enabled, adb.listening, adb.port) {
+        if (!loaded || !adb.enabled) return@LaunchedEffect
+        probeChecking = true
+        probeResult = null
+        val result = withContext(Dispatchers.IO) {
+            AdbInstaller.probe(context.applicationContext)
+        }
+        probeResult = result
+        probeChecking = false
     }
 
     LaunchedEffect(loaded, adb.enabled) {
@@ -159,7 +122,7 @@ fun AdbScreen(
         TopBar()
         ScreenHeader(
             title = "Подключение по ADB",
-            subtitle = "Разрешение на установку из Магазина без запроса в лаунчере"
+            subtitle = "Установка приложений из Магазина через консоль ADB — без окна подтверждения"
         )
         if (!loaded) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -185,9 +148,12 @@ fun AdbScreen(
                 } else {
                     AdbEnabledPanel(
                         adb = adb,
+                        probeChecking = probeChecking,
+                        probeResult = probeResult,
                         primaryFr = primaryFr,
                         onRefresh = {
                             refreshTrigger++
+                            if (!probeChecking) probeTrigger++
                             onContentFocused()
                         },
                         onOpenDeveloperSettings = onOpenDeveloperSettings,
@@ -230,7 +196,7 @@ private fun AdbDisabledPanel(
             StatusChip(text = "ADB выключен", color = KwGold)
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "Чтобы выдать разрешение на установку из Магазина, включите отладку ADB на телевизоре",
+                text = "Чтобы ставить приложения из Магазина через консоль ADB без окна подтверждения, включите отладку по сети на телевизоре",
                 color = KwTextDim,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -256,7 +222,7 @@ private fun AdbDisabledPanel(
         )
         InstructionStep(
             number = "3",
-            text = "Вернитесь на этот экран и нажмите «Проверить снова» — появится адрес ТВ и команды для подключения."
+            text = "Вернитесь на этот экран и нажмите «Проверить снова» — лаунчер подключится к ADB и попросит на ТВ подтвердить ключ отладки."
         )
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -321,6 +287,8 @@ private fun InstructionStep(number: String, text: String) {
 @Composable
 private fun AdbEnabledPanel(
     adb: AdbState,
+    probeChecking: Boolean,
+    probeResult: AdbProbeResult?,
     primaryFr: FocusRequester,
     onRefresh: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
@@ -350,6 +318,24 @@ private fun AdbEnabledPanel(
                 text = if (adb.listening) "ADB включён" else "ADB включён · порт не найден",
                 color = if (adb.listening) KwGreen else KwGold
             )
+            if (probeChecking) {
+                Spacer(Modifier.height(8.dp))
+                StatusChip(text = "Проверяем ADB…", color = KwGold)
+            } else when (probeResult) {
+                is AdbProbeResult.Authorized -> {
+                    Spacer(Modifier.height(8.dp))
+                    StatusChip(text = "Установка через ADB готова", color = KwGreen)
+                }
+                is AdbProbeResult.AuthPending -> {
+                    Spacer(Modifier.height(8.dp))
+                    StatusChip(text = "Подтвердите ключ на ТВ", color = KwGold)
+                }
+                is AdbProbeResult.Unavailable -> {
+                    Spacer(Modifier.height(8.dp))
+                    StatusChip(text = "ADB не отвечает", color = KwGold)
+                }
+                null -> Unit
+            }
             Spacer(Modifier.height(8.dp))
             StatusChip(
                 text = if (adb.canInstall) "Разрешение выдано" else "Разрешение не выдано",
@@ -380,34 +366,59 @@ private fun AdbEnabledPanel(
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
                 )
-            } else if (adb.canInstall) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Можно устанавливать приложения из Магазина.",
-                    color = KwGreen,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
             }
         }
 
         Column(Modifier.weight(1f)) {
             Text(
-                text = "Выдача разрешения через ADB",
+                text = "Установка через ADB",
                 color = KwText,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Подключитесь к ТВ с телефона или компьютера в той же сети и выполните команды:",
+                text = "Лаунчер сам подключается к ADB на этом ТВ и ставит приложения из Магазина через консоль — без системного окна подтверждения Android. При первом подключении на экране ТВ появится запрос «Разрешить отладку?»: отметьте «Всегда разрешать с этого компьютера» и нажмите OK.",
                 color = KwTextDim,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 fontWeight = FontWeight.Medium
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            when {
+                probeChecking -> AdbProbeNote(
+                    text = "Подключаемся к ADB… Если на ТВ появился запрос отладки, подтвердите его.",
+                    color = KwGold
+                )
+                probeResult is AdbProbeResult.Authorized -> AdbProbeNote(
+                    text = "ADB готов: приложения из Магазина устанавливаются через консоль без окна подтверждения.",
+                    color = KwGreen
+                )
+                probeResult is AdbProbeResult.AuthPending -> AdbProbeNote(
+                    text = "Запрос на ТВ не подтверждён. Подтвердите отладку на экране ТВ и нажмите «Проверить снова».",
+                    color = KwGold
+                )
+                probeResult is AdbProbeResult.Unavailable -> AdbProbeNote(
+                    text = "ADB не отвечает. Проверьте, что в настройках разработчика включена «Отладка по сети» (ADB over network), и нажмите «Проверить снова».",
+                    color = KwGold
+                )
+            }
+            if (!adb.listening) {
+                Spacer(Modifier.height(6.dp))
+                AdbProbeNote(
+                    text = "ADB включён, но сетевой порт ${adb.port} не найден. В настройках разработчика включите «Отладка по сети» (ADB over network) и нажмите «Проверить снова».",
+                    color = KwGold
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Если ADB-установка недоступна, разрешение можно выдать вручную с телефона или компьютера в той же сети:",
+                color = KwTextDim,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(8.dp))
             AdbCommandRow(
                 number = "1",
                 caption = "Подключение к ТВ",
@@ -421,21 +432,11 @@ private fun AdbEnabledPanel(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "После второй команды нажмите «Проверить снова» — Магазин перестанет спрашивать разрешение в лаунчере. На Android 12+ приложения, установленные из Магазина, обновляются без системного окна; первая установка и приложения из других источников всё равно требуют подтверждения Android.",
+                text = "После второй команды нажмите «Проверить снова» — Магазин перестанет спрашивать разрешение в лаунчере. Без ADB на Android 12+ обновления приложений, установленных из Магазина, ставятся без системного окна; первая установка и приложения из других источников всё равно требуют подтверждения Android.",
                 color = KwTextDim,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp
             )
-            if (!adb.listening) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "ADB включён, но сетевой порт ${adb.port} не найден. В настройках разработчика включите «Отладка по сети» (ADB over network) и нажмите «Проверить снова».",
-                    color = KwGold,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
@@ -473,6 +474,17 @@ private fun AdbEnabledPanel(
             }
         }
     }
+}
+
+@Composable
+private fun AdbProbeNote(text: String, color: Color) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Medium
+    )
 }
 
 @Composable

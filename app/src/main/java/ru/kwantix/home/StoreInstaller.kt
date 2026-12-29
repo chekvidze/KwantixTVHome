@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+internal const val ADB_UNAVAILABLE_MESSAGE = "ADB недоступен"
+
 enum class InstallStage { DOWNLOADING, EXTRACTING, CONFIRMING, INSTALLING, DONE, FAILED }
 
 fun InstallStage.isActive(): Boolean =
@@ -43,10 +45,13 @@ data class StoreInstallState(
 )
 
 /**
- * Скачивает архив приложения из RuStore, распаковывает APK и отдаёт их в PackageInstaller.
- * Первую установку пользователь подтверждает в системном окне на ТВ; обновления приложений,
- * установленных из Магазина, на Android 12+ ставятся без окна подтверждения. Результат приходит
- * в [StoreInstallReceiver] и отражается в [state].
+ * Скачивает архив приложения из RuStore, распаковывает APK и устанавливает их.
+ * Если на ТВ включена «Отладка по сети», APK ставятся через локальный ADB (
+ * [AdbInstaller]) — без системного окна подтверждения, в том числе на Android ниже 12.
+ * Первое подключение к ADB требует один раз подтвердить ключ лаунчера на экране ТВ.
+ * Если ADB недоступен, а разрешение на установку выдано, APK передаются в PackageInstaller:
+ * обновления приложений, установленных из Магазина, на Android 12+ тогда тоже ставятся
+ * без окна подтверждения. Результат приходит в [StoreInstallReceiver] и отражается в [state].
  */
 object StoreInstaller {
     const val ACTION_INSTALL_RESULT = "ru.kwantix.home.STORE_INSTALL_RESULT"
@@ -63,6 +68,10 @@ object StoreInstaller {
     } catch (_: Exception) {
         false
     }
+
+    /** Устанавливать можно через ADB (если включена отладка по сети) или с разрешением неизвестных источников. */
+    fun canInstallOrAdb(context: Context): Boolean =
+        canInstall(context) || isAdbEnabled(context)
 
     /** Открывает настройки разрешения установки; возвращает true, если экран настроек запущен. */
     fun openPermissionSettings(context: Context): Boolean {
@@ -89,7 +98,7 @@ object StoreInstaller {
         if (job?.isActive == true) return false
         val current = _state.value
         if (current != null && current.stage.isActive()) return false
-        if (!canInstall(appContext)) return false
+        if (!canInstallOrAdb(appContext)) return false
         _state.value = StoreInstallState(
             packageName = app.packageName,
             appName = app.name,
@@ -144,6 +153,79 @@ object StoreInstaller {
         val apksDir = File(storeDir, "${app.appId}-${app.versionCode}").apply { mkdirs() }
         val apks = extractApks(archive, apksDir, url)
         if (apks.isEmpty()) throw IllegalStateException("В архиве RuStore не найден APK")
+
+        // Сначала пробуем установить через локальный ADB: shell-права позволяют ставить и
+        // обновлять приложения без системного окна подтверждения на любой версии Android.
+        _state.value = StoreInstallState(
+            packageName = app.packageName,
+            appName = app.name,
+            stage = InstallStage.INSTALLING,
+            progress = 100,
+            message = "Устанавливаем через ADB…"
+        )
+        val adbResult = AdbInstaller.install(context, apks) { message ->
+            _state.value = StoreInstallState(
+                packageName = app.packageName,
+                appName = app.name,
+                stage = InstallStage.INSTALLING,
+                progress = 100,
+                message = message
+            )
+        }
+        when (adbResult) {
+            is AdbInstallResult.Installed -> {
+                _state.value = StoreInstallState(
+                    packageName = app.packageName,
+                    appName = app.name,
+                    stage = InstallStage.DONE,
+                    progress = 100,
+                    message = "Установлено"
+                )
+                RuStoreRepository.invalidateUpdates()
+                cleanupCache(context)
+                return
+            }
+            is AdbInstallResult.AuthPending -> {
+                _state.value = StoreInstallState(
+                    packageName = app.packageName,
+                    appName = app.name,
+                    stage = InstallStage.FAILED,
+                    progress = 0,
+                    message = "Подтвердите доступ к ADB на ТВ",
+                    detail = "Подтвердите запрос отладки на экране ТВ («Всегда разрешать…» → OK) и повторите установку."
+                )
+                cleanupCache(context)
+                return
+            }
+            is AdbInstallResult.Failed -> {
+                _state.value = StoreInstallState(
+                    packageName = app.packageName,
+                    appName = app.name,
+                    stage = InstallStage.FAILED,
+                    progress = 0,
+                    message = adbResult.message,
+                    detail = adbResult.detail
+                )
+                cleanupCache(context)
+                return
+            }
+            is AdbInstallResult.Unavailable -> {
+                if (!canInstall(context)) {
+                    _state.value = StoreInstallState(
+                        packageName = app.packageName,
+                        appName = app.name,
+                        stage = InstallStage.FAILED,
+                        progress = 0,
+                        message = ADB_UNAVAILABLE_MESSAGE,
+                        detail = "Включите «Отладка по сети» в настройках разработчика ТВ или разрешите установку из этого источника."
+                    )
+                    cleanupCache(context)
+                    return
+                }
+                // ADB не сработал — ставим обычным способом через PackageInstaller.
+            }
+        }
+
         val total = apks.sumOf { it.length() }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {

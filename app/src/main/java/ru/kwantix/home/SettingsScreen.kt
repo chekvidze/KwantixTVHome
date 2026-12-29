@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -162,16 +163,19 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(10.dp))
             val adbEnabled = isAdbEnabled(context)
+            val adbAuthorized by AdbInstaller.authorized.collectAsState()
             val installAllowed = StoreInstaller.canInstall(context)
+            val adbReady = adbEnabled && adbAuthorized == true
             SettingRow(
                 title = "Подключение по ADB",
-                description = "Выдать через ADB разрешение на установку из Магазина — без диалога «Разрешить установку?» в лаунчере",
+                description = "Установка приложений из Магазина через консоль ADB на ТВ — без системного окна подтверждения",
                 status = when {
-                    installAllowed -> "Разрешение выдано"
+                    adbReady -> "ADB готов"
                     adbEnabled -> "ADB включён"
+                    installAllowed -> "Разрешение выдано"
                     else -> "ADB выключен"
                 },
-                statusColor = if (installAllowed) KwGreen else KwGold,
+                statusColor = if (adbReady || installAllowed) KwGreen else KwGold,
                 actionLabel = "Открыть",
                 onClick = onOpenAdbSettings,
                 onFocused = onContentFocused
