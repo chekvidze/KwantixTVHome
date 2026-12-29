@@ -44,8 +44,9 @@ data class StoreInstallState(
 
 /**
  * Скачивает архив приложения из RuStore, распаковывает APK и отдаёт их в PackageInstaller.
- * Пользователь подтверждает установку в системном окне на ТВ; результат приходит в
- * [StoreInstallReceiver] и отражается в [state].
+ * Первую установку пользователь подтверждает в системном окне на ТВ; обновления приложений,
+ * установленных из Магазина, на Android 12+ ставятся без окна подтверждения. Результат приходит
+ * в [StoreInstallReceiver] и отражается в [state].
  */
 object StoreInstaller {
     const val ACTION_INSTALL_RESULT = "ru.kwantix.home.STORE_INSTALL_RESULT"
@@ -151,7 +152,9 @@ object StoreInstaller {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Обновления приложений, установленных из Магазина, ставятся без системного окна.
-                // Для первой установки Android всё равно может вернуть STATUS_PENDING_USER_ACTION.
+                // Android учитывает это только вместе с разрешением
+                // UPDATE_PACKAGES_WITHOUT_USER_ACTION из манифеста; для первой установки
+                // и приложений из других источников он всё равно вернёт STATUS_PENDING_USER_ACTION.
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             setSize(total)
@@ -162,7 +165,7 @@ object StoreInstaller {
             appName = app.name,
             stage = InstallStage.CONFIRMING,
             progress = 100,
-            message = "Подтвердите установку на экране ТВ"
+            message = "Устанавливаем…"
         )
         try {
             installer.openSession(sessionId).use { session ->
