@@ -293,8 +293,8 @@ fun FavouriteScreen(
         var key: String? = null
         for (ch in channels) {
             val list = states[ch.id]?.videos.orEmpty()
-            // Сначала обычное видео, если его нет — первый клип.
-            val first = list.firstOrNull { !it.isClip } ?: list.firstOrNull()
+            // Клипы в «Любимом» не показываем — только обычные видео.
+            val first = list.firstOrNull { !it.isClip }
             if (first != null) {
                 key = "${ch.id}:${first.id}"
                 break
@@ -868,9 +868,7 @@ private fun FavChannelSection(
     onVideoFocused: (String, Boolean) -> Unit,
     onVideoClick: (FavVideo) -> Unit
 ) {
-    val videos = state?.videos.orEmpty()
-    val clips = videos.filter { it.isClip }
-    val regular = videos.filterNot { it.isClip }
+    val videos = state?.videos.orEmpty().filterNot { it.isClip }
     val loading = state == null || state.loading
     val error = state?.error
     val meta = buildString {
@@ -922,43 +920,18 @@ private fun FavChannelSection(
         Spacer(Modifier.height(8.dp))
         when {
             videos.isNotEmpty() -> {
-                if (regular.isNotEmpty()) {
-                    if (clips.isNotEmpty()) {
-                        FavRowLabel("ВИДЕО")
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(end = 6.dp)
-                    ) {
-                        items(regular, key = { it.id }) { video ->
-                            val key = "${channel.id}:${video.id}"
-                            FavVideoCard(
-                                video = video,
-                                focusRequester = if (key == firstVideoKey) firstVideoFr else null,
-                                onFocusChanged = { focused -> onVideoFocused(key, focused) },
-                                onClick = { onVideoClick(video) }
-                            )
-                        }
-                    }
-                }
-                if (clips.isNotEmpty()) {
-                    if (regular.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    FavRowLabel("КЛИПЫ · ${clips.size}", accent = true)
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(end = 6.dp)
-                    ) {
-                        items(clips, key = { it.id }) { video ->
-                            val key = "${channel.id}:${video.id}"
-                            FavClipCard(
-                                video = video,
-                                focusRequester = if (key == firstVideoKey) firstVideoFr else null,
-                                onFocusChanged = { focused -> onVideoFocused(key, focused) },
-                                onClick = { onVideoClick(video) }
-                            )
-                        }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(end = 6.dp)
+                ) {
+                    items(videos, key = { it.id }) { video ->
+                        val key = "${channel.id}:${video.id}"
+                        FavVideoCard(
+                            video = video,
+                            focusRequester = if (key == firstVideoKey) firstVideoFr else null,
+                            onFocusChanged = { focused -> onVideoFocused(key, focused) },
+                            onClick = { onVideoClick(video) }
+                        )
                     }
                 }
                 if (error != null) {
@@ -1135,101 +1108,6 @@ private fun FavVideoCard(
             color = if (focused) KwText else KwText.copy(alpha = 0.86f),
             fontSize = 12.sp,
             lineHeight = 15.sp,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp)
-        )
-    }
-}
-
-
-
-@Composable
-private fun FavClipCard(
-    video: FavVideo,
-    focusRequester: FocusRequester?,
-    onFocusChanged: (Boolean) -> Unit,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = tween(130),
-        label = "favClipScale"
-    )
-    val thumb = rememberPoster(video.thumbnail)
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        Modifier
-            .width(108.dp)
-            .zIndex(if (focused) 1f else 0f)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged {
-                focused = it.isFocused
-                onFocusChanged(it.isFocused)
-            }
-            .kwClickable(onClick = onClick)
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(9f / 16f)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(shape)
-                .background(KwSurface),
-            contentAlignment = Alignment.Center
-        ) {
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb,
-                    contentDescription = video.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Text(
-                    text = "RuTube",
-                    color = KwTextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (video.durationSec > 0) {
-                Text(
-                    text = formatFavDuration(video.durationSec),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .border(
-                        width = if (focused) 2.dp else 1.dp,
-                        color = if (focused) KwText else kwHairline(0.08f),
-                        shape = shape
-                    )
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = video.title,
-            color = if (focused) KwText else KwText.copy(alpha = 0.86f),
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

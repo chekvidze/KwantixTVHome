@@ -1284,9 +1284,60 @@ object FavouriteRepository {
             val keys = live.keys()
             while (keys.hasNext()) collectStreamUrls(live.opt(keys.next()), candidates)
         }
-        val stream = candidates.firstOrNull { it.startsWith("http") }
+        val master = candidates.firstOrNull { it.startsWith("http") }
             ?: throw IOException("RuTube не вернул ссылку на видео")
+        // Берём сразу лучший вариант из master-плейлиста, чтобы плеер не мог
+        // выбрать низкое качество из-за адаптивного переключения.
+        val stream = runCatching { pickBestHlsVariant(master) }.getOrDefault(master)
         val title = root.optString("title", "").trim()
         return StreamInfo(stream, title, "$RUTUBE/video/${videoId.trim()}/")
+    }
+
+    /** Выбирает HLS-вариант с максимальным разрешением (и битрейтом при равенстве). */
+    private fun pickBestHlsVariant(url: String): String {
+        if (!url.contains(".m3u8", ignoreCase = true)) return url
+        val text = httpGetText(
+            url,
+            accept = "*/*",
+            maxBytes = 512 * 1024,
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 10_000
+        )
+        if (!text.contains("#EXT-X-STREAM-INF")) return url
+        val lines = text.lineSequence().map { it.trim() }.toList()
+        val resRe = Regex("RESOLUTION=(\\d+)x(\\d+)")
+        val bwRe = Regex("BANDWIDTH=(\\d+)")
+        var bestUrl: String? = null
+        var bestPixels = -1L
+        var bestBandwidth = -1L
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                val m = resRe.find(line)
+                val pixels = if (m != null) {
+                    (m.groupValues[1].toLongOrNull() ?: 0L) * (m.groupValues[2].toLongOrNull() ?: 0L)
+                } else {
+                    0L
+                }
+                val bandwidth = bwRe.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                var j = i + 1
+                while (j < lines.size && (lines[j].isEmpty() || lines[j].startsWith("#"))) j++
+                if (j < lines.size) {
+                    val candidate = lines[j]
+                    if (candidate.startsWith("http") &&
+                        (pixels > bestPixels || (pixels == bestPixels && bandwidth > bestBandwidth))
+                    ) {
+                        bestPixels = pixels
+                        bestBandwidth = bandwidth
+                        bestUrl = candidate
+                    }
+                    i = j + 1
+                    continue
+                }
+            }
+            i++
+        }
+        return bestUrl ?: url
     }
 }

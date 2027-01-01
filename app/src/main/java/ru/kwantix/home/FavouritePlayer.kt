@@ -181,6 +181,8 @@ fun FavouritePlayer(
         var hasCurrent = false
         for (ch in channels) {
             for (v in videosByChannel[ch.id].orEmpty()) {
+                // Клипы в «Любимом» не показываем и в списках плеера.
+                if (v.isClip) continue
                 if (v.id == current.video.id) hasCurrent = true
                 out.add(FavVideoEntry(ch.id, ch.name, ch.avatar, v))
             }

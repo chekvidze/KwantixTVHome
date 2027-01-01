@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -1032,10 +1033,16 @@ private fun StoreDetailScreen(
     }
     val detailView = LocalView.current
     val firstActionFr = remember { FocusRequester() }
+    val detailScroll = remember(detail.packageName) { ScrollState(0) }
     val openAction = !installed || hasUpdate
 
     LaunchedEffect(detail.packageName, active == null) {
         requestFocusNow(view = detailView, requester = firstActionFr, delayMs = 80L)
+        // Фокус на нижней кнопке не должен прокручивать карточку: при открытии
+        // всегда показываем иконку и описание сверху.
+        detailScroll.scrollTo(0)
+        delay(120L)
+        if (detailScroll.value != 0) detailScroll.scrollTo(0)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1050,7 +1057,7 @@ private fun StoreDetailScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(detailScroll)
                 .padding(start = 32.dp, end = 32.dp, bottom = 24.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1020,20 +1021,20 @@ private fun PlayerChannelCard(
     PlayerFx(
         modifier = Modifier
             .fillMaxWidth()
-            .height(76.dp),
+            .heightIn(min = 76.dp),
         shape = RoundedCornerShape(12.dp),
         onClick = onClick
     ) { focused ->
         Row(
             Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .background(if (focused) KwSurfaceHi.copy(alpha = 0.96f) else KwSurface.copy(alpha = 0.86f))
                 .border(
                     width = if (playing && !focused) 2.dp else 0.dp,
                     color = if (playing && !focused) KwAccent else Color.Transparent,
                     shape = RoundedCornerShape(12.dp)
                 )
-                .padding(8.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ChannelLogoBadge(channel = ch, size = 44.dp, corner = 10.dp, logoPadding = 4.dp, letterSize = 20)
@@ -1044,6 +1045,7 @@ private fun PlayerChannelCard(
                         text = "${formatClock(start)} - ${formatClock(end)}  ${playerLeftText(end, now)}",
                         color = KwTextDim,
                         fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1052,6 +1054,7 @@ private fun PlayerChannelCard(
                     text = title ?: ch.name,
                     color = KwText,
                     fontSize = 14.sp,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1060,6 +1063,7 @@ private fun PlayerChannelCard(
                     text = listOfNotNull(ch.name, p?.rating).joinToString(" · "),
                     color = KwTextMuted,
                     fontSize = 10.sp,
+                    lineHeight = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
