@@ -4,7 +4,7 @@
 
 Лёгкий лаунчер для Android TV с русским интерфейсом: плитки приложений, часы с погодой, RuStore, IPTV с телепрограммой, шортсы и каналы RuTube, рекомендации и выбор каналов с телефона.
 
-**Версия 1.0.50** (versionCode 51) · Android 8.0+ · Kotlin · Jetpack Compose
+**Версия 1.0.51** (versionCode 52) · Android 8.0+ · Kotlin · Jetpack Compose
 
 ## Возможности
 
@@ -42,7 +42,7 @@
 
 Для работы Магазина на ТВ должен быть установлен **RuStore**.
 
-**APK:** `KwantixTVHome-1.0.50.apk` · 2 037 663 Б · MD5 `81e1b999ef7b0c06a6c90f0f27b66527`
+**APK:** `KwantixTVHome-1.0.51.apk` · 2 037 663 Б · MD5 `b88ae32c11afca0ac7b5a0dbc6133cf0`
 
 ## Разрешения и приватность
 
@@ -54,7 +54,7 @@ IPTV-плейлисты и EPG пользователь подключает с�
 
 Исходный код открыт для просмотра и изучения, но не для изменения. Менять код, патчить APK и выпускать изменённые версии лаунчера запрещено — условия в [LICENSE](LICENSE). Исправления и предложения — только через pull request автору.
 
-В сборке используются сторонние библиотеки AndroidX, Media3, ZXing и dadb (Apache License 2.0).
+В сборке используются сторонние библиотеки AndroidX, Media3, Kotlin, kotlinx.coroutines, Okio, ZXing и dadb (Apache License 2.0), а также декодер MP2 на основе kjmp2 1.1 (лицензия zlib). Полный перечень и тексты лицензий — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Участие
 

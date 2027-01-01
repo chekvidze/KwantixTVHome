@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
 /**
  * Каналы и телепрограмма, загруженные самим лаунчером: разбор M3U и XMLTV (в т.ч. .gz).
@@ -56,18 +57,22 @@ class IptvEpg(
         programs[url]?.filter { it.stop > t }.orEmpty()
 }
 
-private val NON_ALNUM = Regex("[^\\p{L}\\p{N}]")
-fun normIptv(s: String): String =
-    s.lowercase(Locale.ROOT).replace('ё', 'е').replace(NON_ALNUM, "")
+/** Уникальный ключ канала для расписаний и иконок: один URL могут делить разные каналы. */
+fun iptvChannelKey(url: String, name: String): String =
+    url.trim() + "\u0000" + name.trim().lowercase(Locale.ROOT)
 
-// Метки качества и сдвига времени, которые часто добавляют к названию канала в плейлистах.
-private val EPG_BRACKETS = Regex("\\[[^\\]]*\\]|\\([^)]*\\)|\\{[^}]*\\}")
-private val EPG_PLUS_SHIFT = Regex("\\s*\\+\\s*\\d+\\s*$")
+// Метки качества, стран, регионов и сдвига времени, которые добавляют к названию канала.
+private val EPG_BRACKET = Regex("\\[([^\\]]*)\\]")
+private val EPG_PAREN = Regex("\\(([^)]*)\\)")
+private val EPG_BRACE = Regex("\\{[^}]*\\}")
+private val EPG_SHIFT_PAREN = Regex("\\(\\s*([+-])\\s*(\\d{1,2})\\s*\\)")
+private val EPG_SHIFT_STAND = Regex("(^|\\s)([+-])\\s*(\\d{1,2})(?=\\s|$)")
 private val EPG_QUALITY = Regex(
     "(?iu)(?<![\\p{L}\\p{N}])(uhd|fhd|full\\s*hd|fullhd|hd|sd|hevc|h\\.?264|h\\.?265|x264|x265|4k|8k|1080[pi]?|720[pi]?|576[pi]?|480[pi]?)(?![\\p{L}\\p{N}])"
 )
-private val EPG_TV_CYR = Regex("(?iu)(?<![\\p{L}\\p{N}])тв(?![\\p{L}\\p{N}])")
-private val EPG_TV_LAT = Regex("(?iu)(?<![\\p{L}\\p{N}])tv(?![\\p{L}\\p{N}])")
+private val EPG_COUNTRY = Regex("^[A-Za-z]{2,3}$")
+private val EPG_DIGITS_PLUS = Regex("\\d+\\+?")
+private val EPG_IGNORE_REGIONS = setOf("триколор", "орион", "заглушка", "тест")
 
 // Частые варианты названий одного канала в плейлистах и XMLTV.
 private val EPG_CANONICAL = mapOf(
@@ -78,50 +83,151 @@ private val EPG_CANONICAL = mapOf(
     "твцентр" to "твцентр",
     "россияк" to "россиякультура",
     "россиякультура" to "россиякультура",
-    "культура" to "россиякультура"
+    "культура" to "россиякультура",
+    "каналdisney" to "disney",
+    "каналдисней" to "disney",
+    "дисней" to "disney"
 )
-
-private fun cleanEpgName(name: String): String {
-    var s = name.trim()
-    s = EPG_BRACKETS.replace(s, " ")
-    s = EPG_PLUS_SHIFT.replace(s, " ")
-    s = EPG_QUALITY.replace(s, " ")
-    return s
-}
-
-/** Очищенное название канала для сопоставления с XMLTV: без качества (HD/FHD), скобок и сдвига (+2). */
-fun epgAlias(name: String): String {
-    val alias = normIptv(cleanEpgName(name))
-    return alias.ifEmpty { normIptv(name) }
-}
-
-private fun stripTrailingTv(alias: String): String {
-    if (alias.length < 5) return alias
-    return when {
-        alias.endsWith("тв") -> alias.dropLast(2)
-        alias.endsWith("tv") -> alias.dropLast(2)
-        else -> alias
-    }
-}
 
 private fun canonicalEpg(value: String): String = EPG_CANONICAL[value] ?: value
 
-/** Ключи названия канала для сопоставления с XMLTV: точное, без качества, без ТВ/TV и частые алиасы. */
-fun epgMatchKeys(name: String): Set<String> {
-    val out = LinkedHashSet<String>()
-    fun add(raw: String) {
-        if (raw.isEmpty()) return
-        out.add(canonicalEpg(raw))
-        val base = stripTrailingTv(raw)
-        if (base.isNotEmpty()) out.add(canonicalEpg(base))
+/** Нормализация названия: регистр, ё→е, латинская x→кириллическая х, только буквы/цифры/+. */
+private fun epgNormKey(s: String): String {
+    val lower = s.lowercase(Locale.ROOT).replace('ё', 'е').replace('x', 'х')
+    val sb = StringBuilder(lower.length)
+    for (ch in lower) {
+        if (ch.isLetterOrDigit() || ch == '+') sb.append(ch)
     }
-    add(normIptv(name))
-    val cleaned = cleanEpgName(name)
-    add(epgAlias(name))
-    // TV/ТВ в разных написаниях: «ТВ-3» и «TV3», «Шансон TV» и «Шансон ТВ».
-    add(normIptv(EPG_TV_CYR.replace(cleaned, "tv")))
-    add(normIptv(EPG_TV_LAT.replace(cleaned, "тв")))
+    return sb.toString()
+}
+
+private data class EpgNameInfo(
+    val raw: String,
+    val countries: Set<String>,
+    val shift: Int,
+    val regions: Set<String>,
+    val qualities: Set<String>,
+    val core: String,
+    val rawKey: String
+)
+
+private fun parseEpgName(raw: String): EpgNameInfo {
+    val s0 = raw.trim()
+    val countries = LinkedHashSet<String>()
+    for (m in EPG_BRACKET.findAll(s0)) {
+        val x = m.groupValues[1].trim()
+        if (EPG_COUNTRY.matches(x)) countries.add(x.uppercase(Locale.ROOT))
+    }
+    var s = s0
+    var shift = 0
+    val pm = EPG_SHIFT_PAREN.find(s)
+    if (pm != null) {
+        val n = pm.groupValues[2].toIntOrNull() ?: 0
+        shift = if (pm.groupValues[1] == "-") -n else n
+        s = s.substring(0, pm.range.first) + " " + s.substring(pm.range.last + 1)
+    } else {
+        val sm = EPG_SHIFT_STAND.find(s)
+        if (sm != null) {
+            val n = sm.groupValues[3].toIntOrNull() ?: 0
+            shift = if (sm.groupValues[2] == "-") -n else n
+            val signStart = sm.groups[2]!!.range.first
+            val signEnd = sm.groups[3]!!.range.last + 1
+            s = s.substring(0, signStart) + s.substring(signEnd)
+        }
+    }
+    val regions = LinkedHashSet<String>()
+    for (m in EPG_PAREN.findAll(s)) {
+        val x = m.groupValues[1].trim()
+        if (x.isEmpty()) continue
+        if (EPG_QUALITY.matches(x) || EPG_DIGITS_PLUS.matches(x)) continue
+        for (part in x.split(',', '/')) {
+            val key = epgNormKey(part)
+            if (key.isNotEmpty() && key !in EPG_IGNORE_REGIONS) regions.add(key)
+        }
+    }
+    val qualities = LinkedHashSet<String>()
+    for (m in EPG_QUALITY.findAll(s)) {
+        qualities.add(m.groupValues[1].lowercase(Locale.ROOT).replace(" ", ""))
+    }
+    var coreText = EPG_BRACKET.replace(s, " ")
+    coreText = EPG_PAREN.replace(coreText, " ")
+    coreText = EPG_BRACE.replace(coreText, " ")
+    coreText = EPG_QUALITY.replace(coreText, " ")
+    return EpgNameInfo(
+        raw = raw,
+        countries = countries,
+        shift = shift,
+        regions = regions,
+        qualities = qualities,
+        core = epgNormKey(coreText),
+        rawKey = epgNormKey(s0)
+    )
+}
+
+private fun epgBaseTv(key: String): String {
+    if (key.length >= 5 && (key.endsWith("тв") || key.endsWith("tv"))) return key.dropLast(2)
+    return key
+}
+
+private fun epgKeys(info: EpgNameInfo): Set<String> {
+    val core = info.core
+    if (core.isEmpty()) return emptySet()
+    val out = LinkedHashSet<String>()
+    out.add(core)
+    out.add(canonicalEpg(core))
+    val base = epgBaseTv(core)
+    out.add(base)
+    out.add(canonicalEpg(base))
+    if (info.regions.isNotEmpty()) {
+        val cc = info.regions.sorted().joinToString("")
+        out.add(core + cc)
+        out.add(canonicalEpg(core + cc))
+        out.add(epgBaseTv(core) + cc)
+    }
+    out.remove("")
     return out
+}
+
+private fun epgScore(p: EpgNameInfo, e: EpgNameInfo, isId: Boolean): Int? {
+    if (p.shift != e.shift) return null
+    if (p.core.isEmpty() || e.core.isEmpty()) return null
+    var score = 0
+    if (p.countries.isNotEmpty()) {
+        if (p.countries.none { it in e.countries }) return null
+        score += 50
+    } else if (e.countries.isNotEmpty()) {
+        return null
+    }
+    val pr = p.regions
+    val er = e.regions
+    val pcomb = p.core + pr.sorted().joinToString("")
+    val ecomb = e.core + er.sorted().joinToString("")
+    if (pr.isNotEmpty()) {
+        if (er.isNotEmpty()) {
+            val overlap = pr.any { it in er }
+            if (!overlap && pcomb != ecomb) return null
+            if (overlap) score += 25
+        } else {
+            score -= 30
+        }
+    } else if (er.isNotEmpty()) {
+        score -= 15
+    }
+    val pc = p.core
+    val ec = e.core
+    when {
+        pc == ec -> score += 1000
+        pcomb == ecomb -> score += 920
+        canonicalEpg(pcomb) == canonicalEpg(ecomb) -> score += 880
+        canonicalEpg(pc) == canonicalEpg(ec) -> score += 800
+        epgBaseTv(pc) == epgBaseTv(ec) -> score += 500
+        canonicalEpg(epgBaseTv(pc)) == canonicalEpg(epgBaseTv(ec)) -> score += 420
+        else -> return null
+    }
+    if (p.qualities.any { it in e.qualities }) score += 5
+    if (p.rawKey == e.rawKey) score += 20
+    if (isId) score -= 40
+    return score
 }
 
 private val doubleQuoteAttr = Regex("""([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"""")
@@ -148,6 +254,10 @@ private fun parseExtInf(line: String): Pair<String, Map<String, String>> {
             commaPos = i
             break
         }
+    }
+    if (commaPos < 0) {
+        // Строка с незакрытыми/лишними кавычками: отделяем название по последней запятой.
+        commaPos = body.lastIndexOf(',')
     }
     val attrsPart: String
     val title: String
@@ -237,13 +347,15 @@ fun parseM3u(text: String, baseUrl: String? = null): IptvPlaylistResult {
                 val rawEpg = attrs["url-tvg"]?.takeIf { it.isNotBlank() }
                     ?: attrs["x-tvg-url"]?.takeIf { it.isNotBlank() }
                     ?: attrs["tvg-url"]?.takeIf { it.isNotBlank() }
-                val candidates = rawEpg?.split(",").orEmpty()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .map { if (baseUrl != null) resolveUrl(baseUrl, it) else it }
-                epg = candidates.joinToString(",").takeIf { it.isNotEmpty() }
+                if (!rawEpg.isNullOrBlank()) {
+                    val candidates = splitEpgUrls(rawEpg)
+                        .map { if (baseUrl != null) resolveUrl(baseUrl, it) else it }
+                        .filter { it.isNotBlank() }
+                    // Повторный #EXTM3U без url-tvg не должен стирать ссылку на телепрограмму.
+                    if (candidates.isNotEmpty()) epg = candidates.joinToString(",")
+                }
             }
-            l.startsWith("#EXTINF", ignoreCase = true) -> {
+            l.startsWith("#EXTINF", ignoreCase = true) || l.startsWith("#ECYINF", ignoreCase = true) -> {
                 val (name, attrs) = parseExtInf(l)
                 pendingName = name.ifBlank { attrs["tvg-name"].orEmpty() }
                 pendingAttrs = attrs
@@ -401,20 +513,118 @@ private class Counting(inp: InputStream, val onBytes: (Long) -> Unit) : FilterIn
     }
 }
 
-fun iptvHttpGet(url: String, userAgent: String = "KwantixIPTV/2.1"): HttpURLConnection {
-    val c = URL(url).openConnection() as HttpURLConnection
-    c.connectTimeout = 12_000
-    c.readTimeout = 30_000
-    c.instanceFollowRedirects = true
-    c.setRequestProperty("User-Agent", userAgent)
-    c.setRequestProperty("Accept", "*/*")
-    return c
+/** Ссылки на телепрограмму: запятые и переносы не должны разрывать URL с query-параметрами. */
+fun splitEpgUrls(raw: String): List<String> {
+    val out = ArrayList<String>()
+    for (line in raw.split('\n', '\r')) {
+        val s = line.trim()
+        if (s.isEmpty()) continue
+        var start = 0
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == ',') {
+                var j = i + 1
+                while (j < s.length && s[j].isWhitespace()) j++
+                val rest = s.substring(j)
+                if (rest.startsWith("http://", ignoreCase = true) ||
+                    rest.startsWith("https://", ignoreCase = true)
+                ) {
+                    val part = s.substring(start, i).trim()
+                    if (part.isNotEmpty()) out.add(part)
+                    start = j
+                    i = j
+                    continue
+                }
+            }
+            i++
+        }
+        val tail = s.substring(start).trim()
+        if (tail.isNotEmpty()) out.add(tail)
+    }
+    return out.distinct()
+}
+
+internal const val BROWSER_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+/** HTTP-соединение для плейлиста и EPG: ручные редиректы (включая http↔https) и повторы при сбоях. */
+fun iptvHttpGet(url: String, userAgent: String = BROWSER_USER_AGENT): HttpURLConnection {
+    var lastError: IOException? = null
+    for (attempt in 0 until 2) {
+        try {
+            return openIptvHttpGet(url, userAgent)
+        } catch (e: IOException) {
+            lastError = e
+            if (attempt == 0 && e !is java.net.UnknownHostException) {
+                try {
+                    Thread.sleep(500L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
+                continue
+            }
+            throw e
+        }
+    }
+    throw lastError ?: IOException("Не удалось подключиться к серверу")
+}
+
+private fun openIptvHttpGet(url: String, userAgent: String): HttpURLConnection {
+    var current = url.trim()
+    var redirects = 0
+    while (true) {
+        val parsed = try {
+            URL(current)
+        } catch (_: Exception) {
+            throw IOException("Некорректная ссылка")
+        }
+        val proto = parsed.protocol.lowercase(Locale.ROOT)
+        if (proto != "http" && proto != "https") throw IOException("Неподдерживаемая ссылка")
+        val c = try {
+            parsed.openConnection() as? HttpURLConnection
+        } catch (_: Exception) {
+            null
+        } ?: throw IOException("Неподдерживаемая ссылка")
+        c.connectTimeout = 18_000
+        c.readTimeout = 60_000
+        c.instanceFollowRedirects = false
+        c.useCaches = false
+        c.setRequestProperty("User-Agent", userAgent)
+        c.setRequestProperty("Accept", "*/*")
+        c.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+        val code = try {
+            c.responseCode
+        } catch (e: IOException) {
+            try {
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+            val location = c.getHeaderField("Location")?.trim().orEmpty()
+            try {
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+            if (location.isEmpty()) throw IOException("Сервер вернул HTTP $code без адреса перенаправления")
+            redirects++
+            if (redirects > 6) throw IOException("Слишком много перенаправлений")
+            current = try {
+                URL(parsed, location).toString()
+            } catch (_: Exception) {
+                throw IOException("Некорректное перенаправление")
+            }
+            continue
+        }
+        return c
+    }
 }
 
 private const val MAX_PLAYLIST_BYTES = 32 * 1024 * 1024
 private const val MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024
 private const val MAX_EPG_DESC = 400
-private const val MAX_EPG_PROGRAMS = 150_000
 private const val MAX_EPG_PER_CHANNEL = 300
 
 /** Текст из байтов: gzip, BOM (UTF-8/UTF-16), UTF-8 с откатом на windows-1251. */
@@ -586,11 +796,11 @@ private fun xmlAttr(tag: String, name: String): String? {
         if (q == '"' || q == '\'') {
             val end = tag.indexOf(q, j + 1)
             if (end < 0) return null
-            return tag.substring(j + 1, end)
+            return unescapeXml(tag.substring(j + 1, end))
         }
         var end = j
         while (end < tag.length && !tag[end].isWhitespace() && tag[end] != '/') end++
-        return tag.substring(j, end)
+        return unescapeXml(tag.substring(j, end))
     }
 }
 
@@ -694,23 +904,45 @@ private fun detectXmlCharset(input: InputStream): Charset {
                 Charsets.UTF_8
             }
         }
+        if (n > 0) {
+            // Без объявления кодировки: если байты не UTF-8, скорее всего это windows-1251.
+            return try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(head, 0, n))
+                Charsets.UTF_8
+            } catch (_: Exception) {
+                try {
+                    Charset.forName("windows-1251")
+                } catch (_: Exception) {
+                    Charsets.UTF_8
+                }
+            }
+        }
     } catch (_: Exception) {
     }
     return Charsets.UTF_8
 }
 
-/** Скачивает XMLTV (в т.ч. .gz) и оставляет только программы каналов из плейлиста. */
-fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -> Unit = {}): IptvEpg {
-    val byId = HashMap<String, MutableList<IptvChannel>>()
-    val byKey = HashMap<String, MutableList<IptvChannel>>()
-    for (ch in channels) {
-        ch.tvgId?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)?.let { id ->
-            byId.getOrPut(id) { mutableListOf() }.add(ch)
-        }
-        for (key in epgMatchKeys(ch.name)) {
-            byKey.getOrPut(key) { mutableListOf() }.add(ch)
+private data class EpgChannelEntry(val id: String, val names: List<String>, val icon: String?)
+
+private fun openZipXmlStream(input: InputStream): InputStream {
+    val zip = ZipInputStream(input, Charsets.UTF_8)
+    while (true) {
+        val entry = zip.nextEntry ?: throw IOException("В ZIP-архиве нет XML-телепрограммы")
+        if (entry.isDirectory) continue
+        val name = entry.name.lowercase(Locale.ROOT)
+        if (name.endsWith(".xml") || name.endsWith(".xmltv") || name.contains("epg")) {
+            return BufferedInputStream(zip, 64 * 1024)
         }
     }
+}
+
+/** Скачивает XMLTV (в т.ч. .gz/.zip) и оставляет программы и иконки каналов из плейлиста. */
+fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -> Unit = {}): IptvEpg {
+    val channelKeys = channels.map { iptvChannelKey(it.url, it.name) }
+    val playlistInfos = channels.map { parseEpgName(it.name) }
     val conn = iptvHttpGet(epgUrl)
     try {
         val code = conn.responseCode
@@ -720,65 +952,127 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
             if (total > 0) onProgress(((n * 100) / total).toInt().coerceAtMost(99))
         }
         val buffered = BufferedInputStream(counting, 64 * 1024)
-        buffered.mark(2)
+        buffered.mark(4)
         val b0 = buffered.read()
         val b1 = buffered.read()
+        val b2 = buffered.read()
+        val b3 = buffered.read()
         buffered.reset()
-        val rawStream: InputStream = if (b0 == 0x1f && b1 == 0x8b) {
-            BufferedInputStream(GZIPInputStream(buffered, 64 * 1024), 64 * 1024)
-        } else {
-            buffered
+        val decodedStream: InputStream = when {
+            b0 == 0x1f && b1 == 0x8b ->
+                BufferedInputStream(GZIPInputStream(buffered, 64 * 1024), 64 * 1024)
+            b0 == 0x50 && b1 == 0x4b &&
+                (b2 == 0x03 || b2 == 0x05 || b2 == 0x07) &&
+                (b3 == 0x04 || b3 == 0x06 || b3 == 0x08) ->
+                openZipXmlStream(buffered)
+            else -> buffered
         }
-        val charset = detectXmlCharset(rawStream)
-        val stream: InputStream = rawStream
+        val charset = detectXmlCharset(decodedStream)
+        val stream: InputStream = decodedStream
 
-        val byEpgId = HashMap<String, MutableList<IptvProgram>>()
-        var programCount = 0
+        val epgChannels = ArrayList<EpgChannelEntry>()
+        val epgIdToIndex = HashMap<String, Int>()
+        val mappedEpgByChannel = IntArray(channels.size) { -1 }
+        val assignedChannels = BooleanArray(channels.size)
+        val channelTargetsByEpgId = HashMap<String, MutableList<Int>>()
         val icons = HashMap<String, String>()
-        val epgToChannels = HashMap<String, List<IptvChannel>>()
-        val knownEpgIds = HashSet<String>()
-        val epgChannels = ArrayList<Triple<String, List<String>, String?>>()
+        val fallbackChecked = HashSet<String>()
+        val byEpgId = HashMap<String, MutableList<IptvProgram>>()
         var built = false
 
-        fun epgKey(id: String): String = id.trim().lowercase(Locale.ROOT)
-
-        fun matchChannels(idRaw: String, names: List<String>, epgIds: Set<String>): List<IptvChannel> {
-            val id = epgKey(idRaw)
-            val matched = LinkedHashSet<IptvChannel>()
-            byId[id]?.let { matched.addAll(it) }
-            fun allow(ch: IptvChannel): Boolean {
-                val tid = ch.tvgId?.trim()?.lowercase(Locale.ROOT)
-                return tid.isNullOrEmpty() || tid == id || tid !in epgIds
-            }
-            if (matched.isEmpty()) {
-                val keys = LinkedHashSet<String>()
-                for (n in names) keys.addAll(epgMatchKeys(n))
-                for (k in keys) {
-                    byKey[k]?.forEach { ch -> if (allow(ch)) matched.add(ch) }
-                }
-            }
-            if (matched.isEmpty()) {
-                for (k in epgMatchKeys(idRaw)) {
-                    byKey[k]?.forEach { ch -> if (allow(ch)) matched.add(ch) }
-                }
-            }
-            return matched.toList()
-        }
-
-        // Сопоставление после чтения всех <channel>: tvg-id имеет приоритет,
-        // затем название (точное, без HD/FHD/скобок/ТВ/TV и частые алиасы), затем сам id как название.
         fun build() {
             if (built) return
             built = true
-            for ((id, _, _) in epgChannels) knownEpgIds.add(epgKey(id))
-            for ((id, names, icon) in epgChannels) {
-                val key = epgKey(id)
-                val matched = matchChannels(id, names, knownEpgIds)
-                if (matched.isNotEmpty()) {
-                    epgToChannels[key] = matched
-                    if (icon != null) matched.forEach { icons.putIfAbsent(it.url, icon) }
+            val epgInfos = ArrayList<List<Pair<EpgNameInfo, Boolean>>>(epgChannels.size)
+            val epgIndex = HashMap<String, MutableList<Int>>()
+            for ((idx, ch) in epgChannels.withIndex()) {
+                val id = ch.id.trim()
+                val idKey = id.lowercase(Locale.ROOT)
+                if (idKey.isNotEmpty()) epgIdToIndex.putIfAbsent(idKey, idx)
+                val sources = ArrayList<Pair<EpgNameInfo, Boolean>>()
+                for (nm in ch.names) sources.add(parseEpgName(nm) to false)
+                if (id.isNotEmpty()) sources.add(parseEpgName(id) to true)
+                epgInfos.add(sources)
+                val seenKeys = HashSet<String>()
+                for ((info, _) in sources) {
+                    for (key in epgKeys(info)) {
+                        if (seenKeys.add(key)) epgIndex.getOrPut(key) { mutableListOf() }.add(idx)
+                    }
                 }
             }
+            // Точный tvg-id из плейлиста имеет приоритет; другие EPG-id для такого канала не подставляем.
+            for (i in channels.indices) {
+                val tid = channels[i].tvgId?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                if (tid.isEmpty()) continue
+                val epgIdx = epgIdToIndex[tid] ?: continue
+                mappedEpgByChannel[i] = epgIdx
+                assignedChannels[i] = true
+            }
+            // Остальные каналы: выбираем ровно один лучший EPG-канал по названию.
+            for (i in channels.indices) {
+                if (assignedChannels[i]) continue
+                val p = playlistInfos[i]
+                val candidates = LinkedHashSet<Int>()
+                for (key in epgKeys(p)) {
+                    epgIndex[key]?.let { candidates.addAll(it) }
+                }
+                var bestScore: Int? = null
+                var bestIdx = -1
+                for (epgIdx in candidates.sorted()) {
+                    for ((info, isId) in epgInfos[epgIdx]) {
+                        val sc = epgScore(p, info, isId) ?: continue
+                        if (bestScore == null || sc > bestScore) {
+                            bestScore = sc
+                            bestIdx = epgIdx
+                        }
+                    }
+                }
+                if (bestIdx >= 0) {
+                    mappedEpgByChannel[i] = bestIdx
+                    assignedChannels[i] = true
+                }
+            }
+            for (i in channels.indices) {
+                val epgIdx = mappedEpgByChannel[i]
+                if (epgIdx < 0) continue
+                val entry = epgChannels[epgIdx]
+                val idKey = entry.id.trim().lowercase(Locale.ROOT)
+                if (idKey.isNotEmpty()) {
+                    channelTargetsByEpgId.getOrPut(idKey) { mutableListOf() }.add(i)
+                }
+                val icon = entry.icon
+                if (!icon.isNullOrBlank()) icons[channelKeys[i]] = icon
+            }
+        }
+
+        fun targetsForProgrammeChannel(idKey: String): List<Int>? {
+            if (!built) build()
+            channelTargetsByEpgId[idKey]?.let { return it }
+            if (!fallbackChecked.add(idKey)) return null
+            // В XMLTV может не быть блока <channel> — сопоставляем по tvg-id или названию,
+            // но только со свободными каналами, чтобы у канала осталось одно расписание.
+            val exact = channels.indices.firstOrNull { i ->
+                !assignedChannels[i] &&
+                    channels[i].tvgId?.trim()?.lowercase(Locale.ROOT) == idKey
+            }
+            var bestIdx = if (exact != null) exact else -1
+            if (bestIdx < 0) {
+                val info = parseEpgName(idKey)
+                var bestScore: Int? = null
+                for (i in channels.indices) {
+                    if (assignedChannels[i]) continue
+                    val sc = epgScore(playlistInfos[i], info, true) ?: continue
+                    if (bestScore == null || sc > bestScore) {
+                        bestScore = sc
+                        bestIdx = i
+                    }
+                }
+            }
+            if (bestIdx < 0) return null
+            assignedChannels[bestIdx] = true
+            val list = mutableListOf(bestIdx)
+            channelTargetsByEpgId[idKey] = list
+            return list
         }
 
         val minStop = System.currentTimeMillis() - 2 * 3600_000L
@@ -794,7 +1088,7 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
         var pTitle = ""
         var pDesc = ""
         var pRating: String? = null
-        var pChannels: List<IptvChannel>? = null
+        var pTargets: List<Int>? = null
         var pEpgKey: String? = null
         var inRating = false
         var capture: String? = null
@@ -820,27 +1114,18 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
                         capture = "display"
                     }
                     "icon" -> if (curChId != null && curIcon == null) {
-                        curIcon = xmlAttr(body, "src")?.takeIf { it.isNotBlank() }?.let { resolveUrl(epgUrl, it) }
+                        curIcon = xmlAttr(body, "src")?.trim()?.takeIf { it.isNotEmpty() }?.let { resolveUrl(epgUrl, it) }
                     }
                     "programme" -> {
                         if (!built) build()
                         val chId = xmlAttr(body, "channel")
-                        val key = chId?.let { epgKey(it) }
-                        var mapped: List<IptvChannel>? = if (key != null) epgToChannels[key] else null
-                        if (chId != null && mapped == null) {
-                            // В XMLTV может не быть блока <channel> — сопоставляем по id напрямую.
-                            val fallback = matchChannels(chId, emptyList(), knownEpgIds)
-                            if (fallback.isNotEmpty()) {
-                                mapped = fallback
-                                if (key != null) epgToChannels[key] = fallback
-                            }
-                        }
-                        pChannels = mapped
+                        val key = chId?.trim()?.lowercase(Locale.ROOT)
+                        val targets = if (key != null) targetsForProgrammeChannel(key) else null
+                        pTargets = targets
                         pEpgKey = key
                         pStart = parseEpgTime(xmlAttr(body, "start")) ?: 0L
                         pStop = parseEpgTime(xmlAttr(body, "stop")) ?: 0L
-                        pActive = pChannels != null && pStop > minStop && pStart < maxStart &&
-                            pStop > pStart && programCount < MAX_EPG_PROGRAMS
+                        pActive = targets != null && pStop > minStop && pStart < maxStart && pStop > pStart
                         pTitle = ""
                         pDesc = ""
                         pRating = null
@@ -884,14 +1169,16 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
                     "rating" -> inRating = false
                     "channel" -> {
                         val id = curChId
-                        if (!id.isNullOrBlank()) epgChannels.add(Triple(id, curChNames.toList(), curIcon))
+                        if (!id.isNullOrBlank()) {
+                            epgChannels.add(EpgChannelEntry(id, curChNames.toList(), curIcon))
+                        }
                         curChId = null
                     }
                     "programme" -> {
                         val key = pEpgKey
-                        val list = pChannels
-                        if (pActive && key != null && list != null && list.isNotEmpty() &&
-                            pTitle.isNotBlank() && pStop > pStart && programCount < MAX_EPG_PROGRAMS
+                        val targets = pTargets
+                        if (pActive && key != null && targets != null && targets.isNotEmpty() &&
+                            pTitle.isNotBlank() && pStop > pStart
                         ) {
                             val existing = byEpgId[key]
                             if (existing == null || existing.size < MAX_EPG_PER_CHANNEL) {
@@ -899,11 +1186,10 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
                                 val pr = IptvProgram(pStart, pStop, pTitle, pRating, desc)
                                 val target = existing ?: ArrayList<IptvProgram>().also { byEpgId[key] = it }
                                 target.add(pr)
-                                programCount++
                             }
                         }
                         pActive = false
-                        pChannels = null
+                        pTargets = null
                         pEpgKey = null
                         inProgramme = false
                         inRating = false
@@ -919,7 +1205,7 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
             val tagBuf = StringBuilder(256)
             var inTag = false
             var quote = '\u0000'
-            while (programCount < MAX_EPG_PROGRAMS) {
+            while (true) {
                 val n = reader.read(buf)
                 if (n < 0) break
                 var i = 0
@@ -949,27 +1235,19 @@ fun loadIptvEpg(channels: List<IptvChannel>, epgUrl: String, onProgress: (Int) -
                 }
             }
         }
+        // build() мог не вызываться, если в XMLTV нет ни одной передачи — только каналы и иконки.
+        build()
         onProgress(100)
-        // Программы храним один раз на канал XMLTV и раздаём ссылками всем
-        // подходящим каналам плейлиста (в плейлисте много дублей одного канала).
+        // Программы храним один раз на канал XMLTV и раздаём ссылками каналам плейлиста;
+        // каждому каналу плейлиста соответствует только один выбранный EPG-канал.
         val progs = HashMap<String, MutableList<IptvProgram>>()
         for ((id, list) in byEpgId) {
-            val chs = epgToChannels[id] ?: continue
+            val targets = channelTargetsByEpgId[id] ?: continue
             if (list.isEmpty()) continue
             list.sortBy { pr -> pr.start }
-            for (ch in chs) {
-                val existing = progs[ch.url]
-                when {
-                    existing == null -> progs[ch.url] = list
-                    existing === list -> {}
-                    else -> {
-                        val merged = ArrayList<IptvProgram>(existing.size + list.size)
-                        merged.addAll(existing)
-                        merged.addAll(list)
-                        merged.sortBy { pr -> pr.start }
-                        progs[ch.url] = merged
-                    }
-                }
+            for (channelIdx in targets) {
+                val key = channelKeys[channelIdx]
+                if (!progs.containsKey(key)) progs[key] = list
             }
         }
         return IptvEpg(progs, icons)

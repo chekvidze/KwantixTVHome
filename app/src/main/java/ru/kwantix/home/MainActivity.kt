@@ -440,7 +440,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
             if (fresh != channels) {
                 channels = fresh
                 playingChannel?.let { current ->
-                    playingChannel = fresh.channels.firstOrNull { it.url == current.url } ?: current
+                    playingChannel = fresh.channels.firstOrNull { it.epgKey == current.epgKey } ?: current
                 }
             }
         }
@@ -483,7 +483,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
             val synced = withContext(Dispatchers.IO) { AppRepository.loadChannelsInfo(context) }
             channels = synced
             playingChannel?.let { current ->
-                playingChannel = synced.channels.firstOrNull { it.url == current.url } ?: current
+                playingChannel = synced.channels.firstOrNull { it.epgKey == current.epgKey } ?: current
             }
         }
     }
@@ -546,7 +546,9 @@ fun KwantixHomeApp(homeResetTick: Int) {
     val doOpenRecommendation: (RecommendationChannel) -> Unit = { channel ->
         val direct = channel.directUrl?.takeIf { it.isNotBlank() }
         if (direct != null) {
-            val existing = channels.channels.firstOrNull { it.url == direct }
+            val existing = channels.channels.firstOrNull {
+                it.url == direct && it.name.equals(channel.name, ignoreCase = true)
+            } ?: channels.channels.firstOrNull { it.url == direct }
             openChannel(
                 existing ?: HomeChannel(
                     id = 0,
@@ -1022,7 +1024,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
 
     playingChannel?.let { current ->
         val list = channels.channels.let { all ->
-            if (all.any { it.url == current.url }) all else listOf(current)
+            if (all.any { it.epgKey == current.epgKey }) all else listOf(current)
         }
         FullscreenPlayer(
             channel = current,

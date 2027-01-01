@@ -299,8 +299,14 @@ fun FavouritePlayer(
                 videoAspect = if (w > 0 && h > 0) (w * ratio) / h else 0f
             }
         }
+        playback.onFatalError = {
+            buffering = false
+            playError = true
+            errorText = playback.lastErrorText ?: "Не удалось воспроизвести видео"
+        }
         playback.player.addListener(listener)
         onDispose {
+            playback.onFatalError = null
             try {
                 playback.player.removeListener(listener)
             } catch (_: Exception) {

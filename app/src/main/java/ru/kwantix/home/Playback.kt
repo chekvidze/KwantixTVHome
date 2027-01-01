@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -22,7 +23,13 @@ import androidx.media3.datasource.UdpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import java.io.IOException
@@ -32,6 +39,7 @@ import java.net.URI
 import java.net.URL
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.ArrayList
 import java.util.Locale
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
@@ -54,8 +62,12 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
             "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         const val VLC_UA = "VLC/3.0.20 LibVLC/3.0.20"
         const val LAVF_UA = "Lavf/60.16.100"
-        private const val ATTEMPTS = 7
+        private const val ATTEMPTS = 9
+        private const val STALL_INITIAL_MS = 15_000L
+        private const val STALL_REBUFFER_MS = 8_000L
     }
+
+    private data class AttemptSpec(val mime: String?, val ua: String, val relaxed: Boolean)
 
     private val appContext: Context = ctx.applicationContext ?: ctx
 
@@ -64,15 +76,38 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
     private var loadedUrl: String? = null
     private var stopped = true
     private var exhausted = false
+    private var hadReady = false
+    private var wrapped = false
+    private var readyAttempt = 0
+    private var retrySamePending = false
     private var multicastLock: WifiManager.MulticastLock? = null
 
     /** Последняя понятная причина ошибки (показывается под «Нет сигнала»). */
     var lastErrorText: String? = null
         private set
 
+    /**
+     * Вызывается на главном потоке, если все варианты исчерпаны по таймауту
+     * (поток завис в буферизации). Плеер к этому моменту уже остановлен.
+     */
+    var onFatalError: (() -> Unit)? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable {
         if (!stopped && channel != null) start()
+    }
+    private val stallRunnable = Runnable {
+        if (stopped || channel == null) return@Runnable
+        if (player.playbackState != Player.STATE_BUFFERING) return@Runnable
+        if (!player.playWhenReady) return@Runnable
+        lastErrorText = "Поток не отвечает"
+        if (!advanceAttempt()) {
+            exhausted = true
+            stopForFatalError()
+        } else {
+            mainHandler.removeCallbacks(retryRunnable)
+            mainHandler.postDelayed(retryRunnable, 140)
+        }
     }
 
     private val mediaSourceFactory: DefaultMediaSourceFactory
@@ -84,12 +119,42 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
                 DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
         )
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 45_000, 1_500, 3_000)
+            .setBufferDurationsMs(15_000, 50_000, 2_000, 4_000)
             .build()
         mediaSourceFactory = DefaultMediaSourceFactory(ctx, extractors)
-        player = ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
+        val renderersFactory = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector,
+                    enableDecoderFallback, audioSink, eventHandler, eventListener, out
+                )
+                // MP2 (Audio Layer II) часто не поддерживается прошивкой ТВ:
+                // добавляем программный декодер как резервный аудио-рендерер.
+                out.add(Mp2AudioRenderer(eventHandler, eventListener, audioSink))
+            }
+        }.setEnableDecoderFallback(true)
+        // Всегда выбираем максимальное поддерживаемое качество потока, а не
+        // стартуем с низкого битрейта и ждём, пока адаптация поднимет уровень.
+        val trackSelector = DefaultTrackSelector(
+            ctx,
+            TrackSelectionParameters.Builder()
+                .setForceHighestSupportedBitrate(true)
+                .build()
+        )
+        player = ExoPlayer.Builder(ctx, renderersFactory)
             .setLoadControl(load)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setTrackSelector(trackSelector)
             .build()
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -101,21 +166,34 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
         // не должна засыпать, приняв видео за простой приложения.
         player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.volume = if (muted) 0f else 1f
-        // После успешного старта начинаем отсчёт попыток заново: при обрыве
-        // воспроизведение сначала пробует тот вариант, который уже работал.
+        // Если поток уже успешно играл, при обрыве сначала пробуем тот же
+        // вариант, который работал, затем остальные, а после полного круга — ещё один.
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY && !stopped) {
-                    attempt = -1
-                    exhausted = false
-                    lastErrorText = null
+                if (stopped) return
+                when (state) {
+                    Player.STATE_READY -> {
+                        cancelStall()
+                        hadReady = true
+                        readyAttempt = attempt.coerceAtLeast(0)
+                        retrySamePending = true
+                        exhausted = false
+                        lastErrorText = null
+                    }
+                    Player.STATE_BUFFERING -> scheduleStall()
+                    else -> {}
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                cancelStall()
             }
         })
     }
 
     fun play(c: HomeChannel) {
         mainHandler.removeCallbacks(retryRunnable)
+        cancelStall()
         if (!stopped && !exhausted && loadedUrl == c.url && channel?.url == c.url) {
             channel = c
             player.playWhenReady = true
@@ -126,12 +204,17 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
         loadedUrl = c.url
         stopped = false
         exhausted = false
+        hadReady = false
+        wrapped = false
+        readyAttempt = 0
+        retrySamePending = false
         lastErrorText = null
         start()
     }
 
     fun stop() {
         mainHandler.removeCallbacks(retryRunnable)
+        cancelStall()
         try {
             player.stop()
         } catch (_: Exception) {
@@ -139,15 +222,24 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
         stopped = true
         loadedUrl = null
         exhausted = false
+        hadReady = false
+        wrapped = false
+        readyAttempt = 0
+        retrySamePending = false
         releaseMulticastLock()
     }
 
     fun restart() {
         val c = channel ?: return
         mainHandler.removeCallbacks(retryRunnable)
+        cancelStall()
         attempt = 0
         stopped = false
         exhausted = false
+        hadReady = false
+        wrapped = false
+        readyAttempt = 0
+        retrySamePending = false
         lastErrorText = null
         loadedUrl = c.url
         start()
@@ -167,18 +259,60 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
             }
         }
         if (channel == null || stopped) return false
-        if (attempt + 1 >= ATTEMPTS) {
-            exhausted = true
-            return false
-        }
-        attempt++
+        cancelStall()
+        if (!advanceAttempt()) return false
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.postDelayed(retryRunnable, 140)
         return true
     }
 
+    private fun advanceAttempt(): Boolean {
+        if (exhausted) return false
+        if (retrySamePending) {
+            retrySamePending = false
+            attempt = readyAttempt.coerceIn(0, ATTEMPTS - 1)
+            return true
+        }
+        if (attempt + 1 < ATTEMPTS) {
+            attempt++
+            return true
+        }
+        // Если поток уже успешно играл, даём всем вариантам ещё один круг
+        // (например, после смены сети или временной аварии на сервере).
+        if (hadReady && !wrapped) {
+            wrapped = true
+            attempt = 0
+            return true
+        }
+        exhausted = true
+        return false
+    }
+
+    private fun scheduleStall() {
+        mainHandler.removeCallbacks(stallRunnable)
+        val delayMs = if (hadReady) STALL_REBUFFER_MS else STALL_INITIAL_MS
+        mainHandler.postDelayed(stallRunnable, delayMs)
+    }
+
+    private fun cancelStall() {
+        mainHandler.removeCallbacks(stallRunnable)
+    }
+
+    private fun stopForFatalError() {
+        cancelStall()
+        mainHandler.removeCallbacks(retryRunnable)
+        try {
+            player.stop()
+        } catch (_: Exception) {
+        }
+        val callback = onFatalError
+        if (callback != null) mainHandler.post { callback() }
+    }
+
     fun release() {
         mainHandler.removeCallbacks(retryRunnable)
+        cancelStall()
+        onFatalError = null
         releaseMulticastLock()
         try {
             player.release()
@@ -188,50 +322,52 @@ class Playback(ctx: Context, private val muted: Boolean = false) {
 
     private fun start() {
         mainHandler.removeCallbacks(retryRunnable)
+        cancelStall()
         val c = channel ?: return
         if (stopped) return
         val scheme = schemeOf(c.url)
         if (scheme == "udp" || scheme == "rtp") acquireMulticastLock() else releaseMulticastLock()
-        if (attempt < 0) attempt = 0
-        val guessHls = isLikelyHls(c.url)
-        // 0: по типу из адреса; 1: противоположный тип; 2-3: явные HLS/TS с VLC UA;
-        // 4-6: те же варианты через резервный HTTP-источник (в т.ч. self-signed HTTPS).
-        val mime: String? = when (attempt) {
-            0 -> if (guessHls) MimeTypes.APPLICATION_M3U8 else null
-            1 -> if (guessHls) MimeTypes.VIDEO_MP2T else MimeTypes.APPLICATION_M3U8
-            2 -> MimeTypes.APPLICATION_M3U8
-            3 -> MimeTypes.VIDEO_MP2T
-            4 -> MimeTypes.APPLICATION_M3U8
-            5 -> MimeTypes.VIDEO_MP2T
-            else -> null
-        }
-        val ua = uaFor(c, attempt)
-        val headers = buildHeaders(c, ua)
-        val relaxed = attempt >= 4
+        val spec = attemptSpec(c, attempt)
+        val headers = buildHeaders(c, spec.ua)
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(20_000)
-            .setUserAgent(ua)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
+            .setUserAgent(spec.ua)
             .setDefaultRequestProperties(headers)
         mediaSourceFactory.setDataSourceFactory(
-            SwitchingDataSourceFactory(httpFactory, headers, relaxed)
+            SwitchingDataSourceFactory(httpFactory, headers, spec.relaxed)
         )
         val item = MediaItem.Builder().setUri(c.url).apply {
-            if (mime != null) setMimeType(mime)
+            if (spec.mime != null) setMimeType(spec.mime)
         }.build()
         player.setMediaItem(item)
         player.prepare()
         player.playWhenReady = true
+        scheduleStall()
     }
 
-    private fun uaFor(c: HomeChannel, index: Int): String {
+    /**
+     * Чередует User-Agent, тип потока и обычный/резервный HTTP-источник.
+     * Явный UA из плейлиста пробуется первым, но больше не блокирует
+     * остальные попытки: на некоторых серверах (например, с UA «IPTV»)
+     * запрос зависает, а с браузерным UA тот же поток открывается сразу.
+     */
+    private fun attemptSpec(c: HomeChannel, index: Int): AttemptSpec {
         val explicit = playlistUserAgent(c)
-        if (explicit != null && index < ATTEMPTS - 1) return explicit
+        val guessHls = isLikelyHls(c.url)
+        val guessMime: String? = if (guessHls) MimeTypes.APPLICATION_M3U8 else null
+        val altMime: String = if (guessHls) MimeTypes.VIDEO_MP2T else MimeTypes.APPLICATION_M3U8
         return when (index) {
-            2, 3, 5 -> VLC_UA
-            ATTEMPTS - 1 -> LAVF_UA
-            else -> BROWSER_UA
+            0 -> AttemptSpec(guessMime, explicit ?: BROWSER_UA, relaxed = false)
+            1 -> AttemptSpec(guessMime, BROWSER_UA, relaxed = false)
+            2 -> AttemptSpec(altMime, explicit ?: VLC_UA, relaxed = false)
+            3 -> AttemptSpec(altMime, VLC_UA, relaxed = false)
+            4 -> AttemptSpec(MimeTypes.APPLICATION_M3U8, explicit ?: BROWSER_UA, relaxed = true)
+            5 -> AttemptSpec(MimeTypes.APPLICATION_M3U8, BROWSER_UA, relaxed = true)
+            6 -> AttemptSpec(MimeTypes.VIDEO_MP2T, explicit ?: VLC_UA, relaxed = true)
+            7 -> AttemptSpec(null, LAVF_UA, relaxed = true)
+            else -> AttemptSpec(MimeTypes.APPLICATION_M3U8, LAVF_UA, relaxed = true)
         }
     }
 

@@ -35,6 +35,7 @@ object IptvRepository {
     private const val MAX_EPG_PROGRAMS = 150_000
     private const val MAX_EPG_PER_CHANNEL = 300
     private const val MAX_EPG_CACHE_BYTES = 64L * 1024 * 1024
+    private const val EPG_CACHE_VERSION = 3
     private const val KEEP_BEFORE_MS = 60 * 60_000L
     private const val KEEP_AFTER_MS = 24 * 3600_000L
 
@@ -142,15 +143,16 @@ object IptvRepository {
             (effectiveEpgUrl.isEmpty() || epgFile.meta.url == effectiveEpgUrl)
         val epg = if (epgUsable) epgFile?.epg else null
         val epgSavedAt = if (epgUsable) epgFile?.meta?.savedAt ?: 0L else 0L
-        val epgEmpty = epg == null || epg.programs.isEmpty()
+        val epgEmpty = epg == null || (epg.programs.isEmpty() && epg.icons.isEmpty())
         val epgStale = effectiveEpgUrl.isNotEmpty() &&
             (epgSavedAt <= 0L || epgEmpty || now - epgSavedAt > EPG_STALE_MS)
         val epgCooldownOver = now - store.lastEpgAttempt > EPG_RETRY_MS
 
         val channels = parsed?.channels.orEmpty().mapIndexed { index, ch ->
-            val prog = epg?.now(ch.url, now)
+            val epgKey = iptvChannelKey(ch.url, ch.name)
+            val prog = epg?.now(epgKey, now)
             val logo = ch.logo
-                ?: epg?.icons?.get(ch.url)?.takeIf { it.isNotBlank() }
+                ?: epg?.icons?.get(epgKey)?.takeIf { it.isNotBlank() }
                 ?: ch.fallbackLogo
             val title = prog?.title?.takeIf { it.isNotBlank() }
             val desc = prog?.desc?.takeIf { it.isNotBlank() }
@@ -162,6 +164,7 @@ object IptvRepository {
                 group = ch.group,
                 url = ch.url,
                 logo = logo,
+                epgKey = epgKey,
                 tvgId = ch.tvgId,
                 currentTitle = title,
                 currentDesc = desc,
@@ -454,16 +457,13 @@ object IptvRepository {
         val cacheEpg = loadEpgCache(context)
         val cacheFresh = cacheEpg != null &&
             cacheEpg.meta.url == effectiveEpg &&
-            cacheEpg.epg.programs.isNotEmpty() &&
+            (cacheEpg.epg.programs.isNotEmpty() || cacheEpg.epg.icons.isNotEmpty()) &&
             System.currentTimeMillis() - cacheEpg.meta.savedAt in 0..EPG_STALE_MS
         val cooldownOver = force || System.currentTimeMillis() - store.lastEpgAttempt > EPG_RETRY_MS
         if (cacheFresh && !force) return
         if (!cooldownOver) return
         syncStage = "Загрузка телепрограммы…"
-        val epgUrls = effectiveEpg.split(",", "\n")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
+        val epgUrls = splitEpgUrls(effectiveEpg)
         var saved = false
         var lastError: Exception? = null
         val mergedProgs = HashMap<String, List<IptvProgram>>()
@@ -477,14 +477,14 @@ object IptvRepository {
             }
             try {
                 val epg = loadIptvEpg(parsed.channels, epgUrl) { }
-                if (epg.programs.isNotEmpty()) {
-                    for ((url, list) in epg.programs) {
-                        if (list.isNotEmpty() && mergedProgs[url].isNullOrEmpty()) {
-                            mergedProgs[url] = list
+                if (epg.programs.isNotEmpty() || epg.icons.isNotEmpty()) {
+                    for ((key, list) in epg.programs) {
+                        if (list.isNotEmpty() && mergedProgs[key].isNullOrEmpty()) {
+                            mergedProgs[key] = list
                         }
                     }
-                    for ((url, icon) in epg.icons) {
-                        if (icon.isNotBlank()) mergedIcons.putIfAbsent(url, icon)
+                    for ((key, icon) in epg.icons) {
+                        if (icon.isNotBlank()) mergedIcons.putIfAbsent(key, icon)
                     }
                     loadedSources++
                 } else if (lastError == null) {
@@ -495,12 +495,12 @@ object IptvRepository {
             }
             // Если все каналы плейлиста уже получили программу, остальные источники не нужны.
             if (mergedProgs.isNotEmpty() &&
-                parsed.channels.all { mergedProgs[it.url]?.isNotEmpty() == true }
+                parsed.channels.all { mergedProgs[iptvChannelKey(it.url, it.name)]?.isNotEmpty() == true }
             ) {
                 break
             }
         }
-        if (loadedSources > 0 && mergedProgs.isNotEmpty()) {
+        if (loadedSources > 0 && (mergedProgs.isNotEmpty() || mergedIcons.isNotEmpty())) {
             saveEpgCache(context, IptvEpg(mergedProgs, mergedIcons), effectiveEpg, parsed.channels)
             saved = true
         }
@@ -523,9 +523,11 @@ object IptvRepository {
     private fun friendlyPlaylistError(e: Exception): String {
         val raw = e.message.orEmpty()
         return when {
-            raw.contains("HTTP") -> "Не удалось загрузить плейлист: $raw"
             e is java.net.UnknownHostException -> "Не удалось загрузить плейлист: нет соединения"
-            e is java.net.SocketTimeoutException -> "Не удалось загрузить плейлист: сервер не отвечает"
+            e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
+                "Не удалось загрузить плейлист: сервер не отвечает"
+            e is javax.net.ssl.SSLException -> "Не удалось загрузить плейлист: ошибка защищённого соединения"
+            raw.contains("HTTP") -> "Не удалось загрузить плейлист: $raw"
             raw.isNotBlank() -> "Не удалось загрузить плейлист: $raw"
             else -> "Не удалось загрузить плейлист"
         }
@@ -534,9 +536,11 @@ object IptvRepository {
     private fun friendlyEpgError(e: Exception): String {
         val raw = e.message.orEmpty()
         return when {
-            raw.contains("HTTP") -> "Телепрограмма: $raw"
             e is java.net.UnknownHostException -> "Телепрограмма: нет соединения"
-            e is java.net.SocketTimeoutException -> "Телепрограмма: сервер не отвечает"
+            e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
+                "Телепрограмма: сервер не отвечает"
+            e is javax.net.ssl.SSLException -> "Телепрограмма: ошибка защищённого соединения"
+            raw.contains("HTTP") -> "Телепрограмма: $raw"
             raw.isNotBlank() -> "Телепрограмма: $raw"
             else -> "Не удалось загрузить телепрограмму"
         }
@@ -591,6 +595,8 @@ object IptvRepository {
             val savedAt = root.optLong("saved_at", 0L)
             val url = root.optString("url", "")
             if (savedAt <= 0L) return null
+            // Старый кэш (v0–v2) содержит ключи по одному URL и мог смешивать расписания каналов.
+            if (root.optInt("v", 0) < EPG_CACHE_VERSION) return null
             val now = System.currentTimeMillis()
             val programs = HashMap<String, List<IptvProgram>>()
 
@@ -692,17 +698,19 @@ object IptvRepository {
             val root = JSONObject()
             root.put("saved_at", now)
             root.put("url", epgUrl)
-            root.put("v", 2)
+            root.put("v", EPG_CACHE_VERSION)
             // Одинаковые списки передач (дубли канала в плейлисте) пишем один раз.
             val groups = ArrayList<Pair<MutableList<String>, JSONArray>>()
             val groupByList = IdentityHashMap<List<IptvProgram>, Int>()
+            val keys = channels.map { iptvChannelKey(it.url, it.name) }
             var savedPrograms = 0
-            for (ch in channels) {
-                val list = epg.programs[ch.url] ?: continue
+            for ((chIdx, ch) in channels.withIndex()) {
+                val key = keys[chIdx]
+                val list = epg.programs[key] ?: continue
                 if (list.isEmpty()) continue
                 val existing = groupByList[list]
                 if (existing != null) {
-                    groups[existing].first.add(ch.url)
+                    groups[existing].first.add(key)
                     continue
                 }
                 if (savedPrograms >= MAX_EPG_PROGRAMS) break
@@ -725,10 +733,10 @@ object IptvRepository {
                     if (savedPrograms >= MAX_EPG_PROGRAMS) break
                 }
                 if (arr.length() > 0) {
-                    val urls = ArrayList<String>()
-                    urls.add(ch.url)
+                    val groupKeys = ArrayList<String>()
+                    groupKeys.add(key)
                     groupByList[list] = groups.size
-                    groups.add(urls to arr)
+                    groups.add(groupKeys to arr)
                 }
             }
             val groupsArr = JSONArray()
@@ -743,9 +751,10 @@ object IptvRepository {
             }
             root.put("groups", groupsArr)
             val iconsObj = JSONObject()
-            for (ch in channels) {
-                val icon = epg.icons[ch.url]?.trim().orEmpty()
-                if (icon.isNotEmpty()) iconsObj.put(ch.url, icon)
+            for ((chIdx, ch) in channels.withIndex()) {
+                val key = keys[chIdx]
+                val icon = epg.icons[key]?.trim().orEmpty()
+                if (icon.isNotEmpty()) iconsObj.put(key, icon)
             }
             root.put("icons", iconsObj)
             val dir = iptvDir(context)

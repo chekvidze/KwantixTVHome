@@ -21,12 +21,22 @@ import android.os.Process
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import java.text.Collator
 import java.util.Calendar
 import java.util.Locale
@@ -57,7 +67,8 @@ data class HomeChannel(
     val currentEnd: Long = 0L,
     val userAgent: String? = null,
     val referer: String? = null,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val epgKey: String = iptvChannelKey(url, name)
 )
 
 /** Плейлист, добавленный в самом лаунчере (ссылка или файл M3U). */
@@ -1884,17 +1895,143 @@ object PosterLoader {
 
             uri.startsWith("/") -> FileInputStream(uri).use { it.readBytes() }
 
-            uri.startsWith("http://") || uri.startsWith("https://") -> {
-                val conn = URL(uri).openConnection() as HttpURLConnection
-                if (conn is HttpsURLConnection) RuStoreTls.configure(context, conn)
-                conn.connectTimeout = 6000
-                conn.readTimeout = 12000
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", RuStoreApi.USER_AGENT)
-                conn.inputStream.use { it.readBytes() }
-            }
+            uri.startsWith("http://") || uri.startsWith("https://") ->
+                openHttpBytes(context, uri)
 
             else -> null
+        }
+    }
+
+    private const val MAX_IMAGE_BYTES = 12 * 1024 * 1024
+    private const val MAX_IMAGE_REDIRECTS = 6
+
+    private val relaxedSslSocketFactory: SSLSocketFactory? by lazy {
+        try {
+            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            })
+            val ctx = SSLContext.getInstance("TLS")
+            ctx.init(null, trustAll, SecureRandom())
+            ctx.socketFactory
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isTlsFailure(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur is javax.net.ssl.SSLException || cur is java.security.cert.CertificateException) return true
+            val msg = cur.message.orEmpty().lowercase(Locale.ROOT)
+            if (msg.contains("ssl") || msg.contains("certificate") || msg.contains("handshake")) return true
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun readLimitedImage(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (out.size() + n > MAX_IMAGE_BYTES) throw IOException("Файл слишком большой")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun openHttpBytes(context: Context, rawUri: String): ByteArray? {
+        var current = rawUri
+        var redirects = 0
+        var relaxedTls = false
+        while (true) {
+            val proto = current.substringBefore("://", "").lowercase(Locale.ROOT)
+            if (proto != "http" && proto != "https") return null
+            val conn = try {
+                URL(current).openConnection() as? HttpURLConnection
+            } catch (_: Throwable) {
+                null
+            } ?: return null
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+            conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+            if (conn is HttpsURLConnection) {
+                try {
+                    if (RuStoreTls.isRuStoreHost(conn.url.host)) RuStoreTls.configure(context, conn)
+                    if (relaxedTls) {
+                        relaxedSslSocketFactory?.let { conn.sslSocketFactory = it }
+                        conn.hostnameVerifier = HostnameVerifier { _, _ -> true }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            val code = try {
+                conn.responseCode
+            } catch (e: Exception) {
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                if (!relaxedTls && current.startsWith("https://", ignoreCase = true) && isTlsFailure(e)) {
+                    relaxedTls = true
+                    continue
+                }
+                return null
+            }
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                if (location.isEmpty()) return null
+                redirects++
+                if (redirects > MAX_IMAGE_REDIRECTS) return null
+                val next = try {
+                    URL(URL(current), location).toString()
+                } catch (_: Exception) {
+                    return null
+                }
+                if (!next.startsWith("http://", ignoreCase = true) &&
+                    !next.startsWith("https://", ignoreCase = true)
+                ) return null
+                current = next
+                continue
+            }
+            if (code !in 200..299) {
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                return null
+            }
+            try {
+                val bytes = conn.inputStream.use { readLimitedImage(it) }
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                return bytes
+            } catch (e: Exception) {
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                if (!relaxedTls && current.startsWith("https://", ignoreCase = true) && isTlsFailure(e)) {
+                    relaxedTls = true
+                    continue
+                }
+                return null
+            }
         }
     }
 }

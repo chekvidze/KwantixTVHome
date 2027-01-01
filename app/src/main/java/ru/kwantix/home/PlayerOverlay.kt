@@ -143,8 +143,13 @@ fun FullscreenPlayer(
                 buffering = false
             }
         }
+        playback.onFatalError = {
+            buffering = false
+            playError = true
+        }
         playback.player.addListener(listener)
         onDispose {
+            playback.onFatalError = null
             try {
                 playback.player.removeListener(listener)
             } catch (_: Exception) {
@@ -165,7 +170,7 @@ fun FullscreenPlayer(
         }
     }
 
-    LaunchedEffect(channel.url) {
+    LaunchedEffect(channel.epgKey) {
         hasFrame = false
         playError = false
         buffering = true
@@ -174,7 +179,7 @@ fun FullscreenPlayer(
     }
 
     // Плашка с номером и названием канала на несколько секунд после переключения.
-    LaunchedEffect(channel.url) {
+    LaunchedEffect(channel.epgKey) {
         showBanner = true
         delay(2_500)
         showBanner = false
@@ -228,18 +233,18 @@ fun FullscreenPlayer(
 
     fun switchChannel(forward: Boolean) {
         if (channels.isEmpty()) return
-        val index = channels.indexOfFirst { it.url == channel.url }.let { if (it < 0) 0 else it }
+        val index = channels.indexOfFirst { it.epgKey == channel.epgKey }.let { if (it < 0) 0 else it }
         val nextIndex = if (forward) {
             (index + 1) % channels.size
         } else {
             (index - 1 + channels.size) % channels.size
         }
         val next = channels[nextIndex]
-        if (next.url != channel.url) onSwitchChannel(next)
+        if (next.epgKey != channel.epgKey) onSwitchChannel(next)
     }
 
-    val index = channels.indexOfFirst { it.url == channel.url }
-    val liveProgram = guidePrograms[channel.url]?.firstOrNull { now >= it.start && now < it.stop }
+    val index = channels.indexOfFirst { it.epgKey == channel.epgKey }
+    val liveProgram = guidePrograms[channel.epgKey]?.firstOrNull { now >= it.start && now < it.stop }
     val programTitle = liveProgram?.title?.takeIf { it.isNotBlank() }
         ?: channel.currentTitle?.takeIf { it.isNotBlank() }
     val programDesc = liveProgram?.desc?.takeIf { it.isNotBlank() }
@@ -414,7 +419,7 @@ fun FullscreenPlayer(
         }
 
         if (overlay == PlayerOverlay.Guide) {
-            val guideList = guidePrograms[channel.url].orEmpty().ifEmpty {
+            val guideList = guidePrograms[channel.epgKey].orEmpty().ifEmpty {
                 val title = channel.currentTitle?.takeIf { it.isNotBlank() }
                 if (title != null && channel.currentEnd > channel.currentStart && channel.currentStart > 0L) {
                     listOf(
@@ -446,7 +451,7 @@ fun FullscreenPlayer(
                 isChannelLocked = isChannelLocked,
                 onPick = { picked ->
                     overlay = PlayerOverlay.None
-                    if (picked.url != channel.url) onSwitchChannel(picked)
+                    if (picked.epgKey != channel.epgKey) onSwitchChannel(picked)
                 }
             )
         }
@@ -590,11 +595,11 @@ private fun PlayerGuide(
     loading: Boolean
 ) {
     val curIdx = programs.indexOfFirst { now >= it.start && now < it.stop }
-    val focusIdx = remember(programs, channel.url) { if (curIdx >= 0) curIdx else 0 }
+    val focusIdx = remember(programs, channel.epgKey) { if (curIdx >= 0) curIdx else 0 }
     val state = rememberLazyListState()
     val req = remember { FocusRequester() }
     val guideView = LocalView.current
-    LaunchedEffect(programs, channel.url) {
+    LaunchedEffect(programs, channel.epgKey) {
         if (programs.isNotEmpty()) {
             state.scrollToItem((focusIdx - 1).coerceAtLeast(0))
             requestFocusNow(view = guideView, requester = req, delayMs = 120L)
@@ -838,12 +843,12 @@ private fun PlayerChannelsOverlay(
                         contentPadding = PaddingValues(start = 12.dp, end = 20.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(shown, key = { i, ch -> "$i:${ch.url}" }) { _, ch ->
+                        itemsIndexed(shown, key = { i, ch -> "$i:${ch.epgKey}" }) { _, ch ->
                             PlayerChannelCard(
                                 ch = ch,
                                 programs = programs,
                                 now = now,
-                                playing = ch.url == current.url,
+                                playing = ch.epgKey == current.epgKey,
                                 locked = isChannelLocked(ch),
                                 onClick = { onPick(ch) }
                             )
@@ -904,7 +909,7 @@ private fun PlayerChannelCard(
     locked: Boolean,
     onClick: () -> Unit
 ) {
-    val p = programs[ch.url]?.firstOrNull { now >= it.start && now < it.stop }
+    val p = programs[ch.epgKey]?.firstOrNull { now >= it.start && now < it.stop }
     val title = p?.title?.takeIf { it.isNotBlank() } ?: ch.currentTitle?.takeIf { it.isNotBlank() }
     val start = p?.start ?: ch.currentStart
     val end = p?.stop ?: ch.currentEnd
