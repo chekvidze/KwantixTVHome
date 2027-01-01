@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -117,6 +118,7 @@ fun FullscreenPlayer(
     var overlay by remember { mutableStateOf(PlayerOverlay.None) }
     var showBanner by remember { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
     var infoTick by remember { mutableStateOf(0) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var guidePrograms by remember { mutableStateOf<Map<String, List<IptvProgram>>>(emptyMap()) }
@@ -252,6 +254,18 @@ fun FullscreenPlayer(
     val programStart = liveProgram?.start ?: channel.currentStart
     val programEnd = liveProgram?.stop ?: channel.currentEnd
     val programRating = liveProgram?.rating
+
+    // Таймер сна в режиме «до конца передачи»: как только известен конец текущей
+    // передачи, фиксируем дедлайн (уже установленный дедлайн не перезаписываем).
+    LaunchedEffect(programEnd, liveProgram?.stop) {
+        if (SleepTimerStore.awaitingProgramEnd(context) && programEnd > System.currentTimeMillis()) {
+            SleepTimerStore.setDeadline(context, programEnd, true)
+        }
+    }
+    val sleepUntilEnd = SleepTimerStore.isUntilProgramEnd(context)
+    val sleepDeadline = SleepTimerStore.deadline(context)
+    val sleepActive = sleepDeadline > now || sleepUntilEnd
+    val sleepRemaining = sleepDeadline - now
 
     Box(
         Modifier
@@ -401,6 +415,38 @@ fun FullscreenPlayer(
             }
         }
 
+        if (sleepActive) {
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(32.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(KwPanel.copy(alpha = 0.86f))
+                    .border(1.dp, KwBorder.copy(alpha = 0.75f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = KwAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        sleepUntilEnd && sleepDeadline <= now -> "Сон: до конца передачи"
+                        sleepRemaining > 0L -> "Сон через ${SleepTimerStore.formatRemaining(sleepRemaining)}"
+                        else -> "Таймер сна"
+                    },
+                    color = KwText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+
         if (overlay == PlayerOverlay.Panel) {
             PlayerChannelPanel(
                 channel = channel,
@@ -411,8 +457,10 @@ fun FullscreenPlayer(
                 programLoading = !epgChecked || (epgSyncing && programTitle == null),
                 now = now,
                 guideFocus = guideBtnFr,
+                sleepActive = sleepActive,
                 onGuide = { overlay = PlayerOverlay.Guide },
                 onChannels = { overlay = PlayerOverlay.Channels },
+                onTimer = { showSleepDialog = true },
                 onSettings = onOpenChannelSettings,
                 onInfo = { showInfo = true }
             )
@@ -483,6 +531,46 @@ fun FullscreenPlayer(
             }
         )
     }
+
+    if (showSleepDialog) {
+        val nowMs = System.currentTimeMillis()
+        val active = SleepTimerStore.hasActive(context, nowMs)
+        val actions = ArrayList<DialogAction>()
+        SleepTimerStore.DURATIONS_MIN.forEach { minutes ->
+            actions.add(
+                DialogAction(label = SleepTimerStore.durationLabel(minutes)) {
+                    SleepTimerStore.setMinutes(context, minutes)
+                    showSleepDialog = false
+                }
+            )
+        }
+        actions.add(
+            DialogAction(label = "До конца передачи") {
+                val end = programEnd
+                if (end > System.currentTimeMillis()) {
+                    SleepTimerStore.setDeadline(context, end, true)
+                } else {
+                    SleepTimerStore.setUntilProgramEnd(context)
+                }
+                showSleepDialog = false
+            }
+        )
+        if (active) {
+            actions.add(
+                DialogAction(label = "Выключить таймер") {
+                    SleepTimerStore.clear(context)
+                    showSleepDialog = false
+                }
+            )
+        }
+        actions.add(DialogAction(label = "Отмена") { showSleepDialog = false })
+        KwActionDialog(
+            title = "Таймер сна",
+            subtitle = "Плеер закроется и лаунчер вернётся на главную",
+            actions = actions,
+            onDismiss = { showSleepDialog = false }
+        )
+    }
 }
 
 // ---------- панель канала ----------
@@ -497,8 +585,10 @@ private fun PlayerChannelPanel(
     programLoading: Boolean,
     now: Long,
     guideFocus: FocusRequester,
+    sleepActive: Boolean,
     onGuide: () -> Unit,
     onChannels: () -> Unit,
+    onTimer: () -> Unit,
     onSettings: () -> Unit,
     onInfo: () -> Unit
 ) {
@@ -577,6 +667,20 @@ private fun PlayerChannelPanel(
                 Spacer(Modifier.width(6.dp))
                 Text("В эфире", color = KwText, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
+                Box {
+                    PlayerRoundIcon(Icons.Rounded.Timer, onTimer)
+                    if (sleepActive) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(KwGreen)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
                 PlayerRoundIcon(Icons.Rounded.Settings, onSettings)
                 Spacer(Modifier.width(12.dp))
                 PlayerRoundIcon(Icons.Rounded.Info, onInfo)

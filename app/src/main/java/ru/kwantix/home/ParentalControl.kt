@@ -2,6 +2,7 @@ package ru.kwantix.home
 
 import android.content.Context
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,10 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -37,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -57,6 +64,13 @@ object ParentalControl {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_PIN_HASH = "pin_hash"
     private const val KEY_LOCKED = "locked_channels"
+    private const val KEY_BLOCKED_APPS = "blocked_apps"
+    private const val KEY_PIN_SETTINGS = "pin_settings"
+    private const val KEY_WATCH_LIMIT_MIN = "watch_limit_min"
+    private const val KEY_WATCH_USED_MS = "watch_used_ms"
+    private const val KEY_WATCH_DAY = "watch_day"
+    private const val KEY_LIMIT_BYPASS = "limit_bypass"
+    private const val KEY_LIMIT_BYPASS_DAY = "limit_bypass_day"
 
     const val PIN_LENGTH = 4
     const val UNLOCK_SESSION_MS = 5 * 60_000L
@@ -136,6 +150,234 @@ object ParentalControl {
     /** Канал требует PIN-код при включённом родительском контроле. */
     fun isRestricted(context: Context, channel: HomeChannel): Boolean =
         isEnabled(context) && (isAdultChannel(channel) || isManuallyLocked(context, channel))
+
+    // ------------------------------------------------------ blocked apps
+
+    fun blockedApps(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_BLOCKED_APPS, emptySet())?.toSet() ?: emptySet()
+
+    fun setAppBlocked(context: Context, packageName: String, blocked: Boolean) {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return
+        val next = blockedApps(context).toMutableSet()
+        if (blocked) next.add(pkg) else next.remove(pkg)
+        prefs(context).edit().putStringSet(KEY_BLOCKED_APPS, next).apply()
+    }
+
+    fun isAppBlocked(context: Context, packageName: String): Boolean =
+        isEnabled(context) && packageName in blockedApps(context)
+
+    fun clearBlockedApps(context: Context) {
+        prefs(context).edit().remove(KEY_BLOCKED_APPS).apply()
+    }
+
+    // ------------------------------------------------------ settings PIN
+
+    fun isSettingsPinEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PIN_SETTINGS, false)
+
+    fun setSettingsPinEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PIN_SETTINGS, enabled).apply()
+    }
+
+    // ------------------------------------------------------ daily watch limit
+
+    private fun dayKey(now: Long): String =
+        SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now))
+
+    fun watchLimitMinutes(context: Context): Int =
+        prefs(context).getInt(KEY_WATCH_LIMIT_MIN, 0).coerceAtLeast(0)
+
+    fun setWatchLimitMinutes(context: Context, minutes: Int) {
+        prefs(context).edit().putInt(KEY_WATCH_LIMIT_MIN, minutes.coerceAtLeast(0)).apply()
+    }
+
+    fun watchUsedMs(context: Context, now: Long = System.currentTimeMillis()): Long {
+        val p = prefs(context)
+        val today = dayKey(now)
+        if (p.getString(KEY_WATCH_DAY, "") != today) {
+            p.edit().putString(KEY_WATCH_DAY, today).putLong(KEY_WATCH_USED_MS, 0L).apply()
+            return 0L
+        }
+        return p.getLong(KEY_WATCH_USED_MS, 0L)
+    }
+
+    fun addWatchMs(context: Context, deltaMs: Long, now: Long = System.currentTimeMillis()): Long {
+        val p = prefs(context)
+        val today = dayKey(now)
+        val base = if (p.getString(KEY_WATCH_DAY, "") == today) p.getLong(KEY_WATCH_USED_MS, 0L) else 0L
+        val next = base + deltaMs.coerceAtLeast(0L)
+        p.edit()
+            .putString(KEY_WATCH_DAY, today)
+            .putLong(KEY_WATCH_USED_MS, next)
+            .apply()
+        return next
+    }
+
+    fun isLimitBypassedToday(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val p = prefs(context)
+        return p.getBoolean(KEY_LIMIT_BYPASS, false) && p.getString(KEY_LIMIT_BYPASS_DAY, "") == dayKey(now)
+    }
+
+    fun bypassWatchLimitToday(context: Context, now: Long = System.currentTimeMillis()) {
+        prefs(context).edit()
+            .putBoolean(KEY_LIMIT_BYPASS, true)
+            .putString(KEY_LIMIT_BYPASS_DAY, dayKey(now))
+            .apply()
+    }
+
+    fun watchLimitReached(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        if (!isEnabled(context)) return false
+        val limit = watchLimitMinutes(context)
+        if (limit <= 0) return false
+        if (isLimitBypassedToday(context, now)) return false
+        return watchUsedMs(context, now) >= limit * 60_000L
+    }
+}
+
+/** Диалог выбора приложений, которые требуют PIN при запуске. */
+@Composable
+fun BlockedAppsDialog(
+    apps: List<AppItem>,
+    blockedPackages: Set<String>,
+    onToggle: (AppItem, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val focusTarget = remember { FocusRequester() }
+        val dialogView = LocalView.current
+        LaunchedEffect(apps.size) {
+            requestFocusNow(view = dialogView, requester = focusTarget, delayMs = 60L)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(kwScrim(0.72f))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(KwSurface)
+                    .border(1.dp, kwHairline(0.10f), RoundedCornerShape(24.dp))
+                    .padding(22.dp)
+            ) {
+                Text(
+                    text = "Заблокированные приложения",
+                    color = KwText,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "При запуске отмеченных приложений лаунчер попросит PIN родительского контроля",
+                    color = KwTextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(14.dp))
+                if (apps.isEmpty()) {
+                    Text(
+                        text = "Приложения не найдены.",
+                        color = KwTextDim,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 14.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(apps, key = { it.packageName }) { app ->
+                            val blocked = app.packageName in blockedPackages
+                            BlockedAppRow(
+                                app = app,
+                                blocked = blocked,
+                                focusRequester = if (app == apps.first()) focusTarget else null,
+                                onToggle = { onToggle(app, !blocked) }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PillButton(
+                        text = "Закрыть",
+                        onClick = onDismiss,
+                        primary = apps.isEmpty(),
+                        focusRequester = if (apps.isEmpty()) focusTarget else null
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockedAppRow(
+    app: AppItem,
+    blocked: Boolean,
+    focusRequester: FocusRequester?,
+    onToggle: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (KwIsLight) KwSurfaceHi.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.05f))
+            .border(1.dp, kwHairline(0.07f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(KwSurfaceHi),
+            contentAlignment = Alignment.Center
+        ) {
+            if (app.icon != null) {
+                Image(
+                    bitmap = app.icon,
+                    contentDescription = app.label,
+                    modifier = Modifier.fillMaxSize(0.8f),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = app.label,
+            color = KwText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        PillButton(
+            text = if (blocked) "Разблокировать" else "Заблокировать",
+            onClick = onToggle,
+            primary = blocked,
+            compact = true,
+            focusRequester = focusRequester
+        )
+    }
 }
 
 /**

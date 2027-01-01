@@ -95,6 +95,18 @@ object IptvRepository {
         null
     }
 
+    /** Сбрасывает кэши плейлиста и телепрограммы (например, после восстановления копии). */
+    fun clearCaches(context: Context) {
+        cachedEpg = null
+        cachedPlaylist = null
+        try {
+            val dir = iptvDir(context)
+            File(dir, "epg_cache.json").delete()
+            File(dir, "epg_cache.json.tmp").delete()
+        } catch (_: Throwable) {
+        }
+    }
+
     fun loadChannelsInfo(context: Context): ChannelsInfo {
         val store = readStore(context)
 

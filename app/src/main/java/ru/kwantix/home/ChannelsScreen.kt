@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
@@ -72,7 +73,7 @@ import kotlinx.coroutines.delay
 
 private const val CHANNELS_PREFS = "kwantix_channels_ui"
 private const val KEY_SELECTED_CATEGORY = "selected_category"
-private const val KEY_ALL_CATEGORY = "__all__"
+internal const val KEY_ALL_CATEGORY = "__all__"
 private const val OTHER_CATEGORY_TITLE = "Другие"
 private val CARD_BADGE_SIZE = 40.dp
 private val CARD_SHAPE = RoundedCornerShape(12.dp)
@@ -90,13 +91,13 @@ private val CARD_META_COLOR = Color(0xFF9C9CA6)
 private val PARENS_RE = Regex("""\([^)]*\)|（[^）]*）""")
 private val SPACES_RE = Regex("\\s+")
 
-private data class ChannelCategory(
+internal data class ChannelCategory(
     val key: String,
     val title: String,
     val count: Int
 )
 
-private data class ChannelIndex(
+internal data class ChannelIndex(
     val categories: List<ChannelCategory>,
     val buckets: Map<String, List<HomeChannel>>
 )
@@ -105,7 +106,7 @@ private data class ChannelIndex(
  * Название категории из group-title плейлиста: убираем эмодзи, пометки «(VPN)»
  * и лишние знаки, чтобы вкладки выглядели аккуратно («Wink (VPN 🇷🇺)» → «Wink»).
  */
-private fun cleanChannelGroup(raw: String): String {
+internal fun cleanChannelGroup(raw: String): String {
     val withoutParens = PARENS_RE.replace(raw, " ")
     val sb = StringBuilder()
     var i = 0
@@ -129,10 +130,10 @@ private fun cleanChannelGroup(raw: String): String {
     return title.ifEmpty { OTHER_CATEGORY_TITLE }
 }
 
-private fun channelCategoryKey(channel: HomeChannel): String =
+internal fun channelCategoryKey(channel: HomeChannel): String =
     cleanChannelGroup(channel.group).lowercase(Locale.ROOT)
 
-private fun buildChannelIndex(channels: List<HomeChannel>): ChannelIndex {
+internal fun buildChannelIndex(channels: List<HomeChannel>): ChannelIndex {
     if (channels.isEmpty()) {
         return ChannelIndex(
             categories = listOf(ChannelCategory(KEY_ALL_CATEGORY, "Все", 0)),
@@ -184,6 +185,17 @@ fun ChannelsScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    var showGuide by remember { mutableStateOf(false) }
+    if (showGuide) {
+        TvGuideScreen(
+            info = info,
+            isChannelLocked = isChannelLocked,
+            onOpenChannel = onOpenChannel,
+            onClose = { showGuide = false },
+            onContentFocused = onContentFocused
+        )
+        return
+    }
     val prefs = remember(context) {
         context.getSharedPreferences(CHANNELS_PREFS, Context.MODE_PRIVATE)
     }
@@ -284,6 +296,7 @@ fun ChannelsScreen(
                     categoriesBtnFr = categoriesBtnFr,
                     onSelect = selectCategory,
                     onOpenDialog = { showCategoryDialog = true },
+                    onOpenGuide = { showGuide = true },
                     onContentFocused = onContentFocused
                 )
                 CategoryInfoRow(
@@ -399,6 +412,7 @@ private fun CategoriesRow(
     categoriesBtnFr: FocusRequester,
     onSelect: (String) -> Unit,
     onOpenDialog: () -> Unit,
+    onOpenGuide: () -> Unit,
     onContentFocused: () -> Unit
 ) {
     Row(
@@ -427,6 +441,22 @@ private fun CategoriesRow(
                 }
             }
         }
+        Spacer(Modifier.width(8.dp))
+        PillButton(
+            text = "Телегид",
+            onClick = onOpenGuide,
+            primary = false,
+            compact = true,
+            icon = { tint ->
+                Icon(
+                    imageVector = Icons.Rounded.DateRange,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            onFocused = onContentFocused
+        )
         Spacer(Modifier.width(8.dp))
         PillButton(
             text = "Категории",
@@ -809,7 +839,7 @@ private fun ChannelProgressBar(
 }
 
 @Composable
-private fun ChannelCategoriesDialog(
+internal fun ChannelCategoriesDialog(
     categories: List<ChannelCategory>,
     selectedKey: String,
     onSelect: (String) -> Unit,

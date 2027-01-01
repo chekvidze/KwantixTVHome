@@ -136,6 +136,7 @@ fun HomeScreen(
     recent: List<RecentEntry>,
     loaded: Boolean,
     weather: WeatherNow? = null,
+    homePrefs: HomePrefs = HomePrefs(),
     homeOrder: List<String> = emptyList(),
     reorderStartPkg: String? = null,
     onReorderStartConsumed: () -> Unit = {},
@@ -145,6 +146,7 @@ fun HomeScreen(
     onLaunch: (AppItem) -> Unit,
     onAppLongPress: (AppItem) -> Unit,
     onOpenApps: () -> Unit,
+    onOpenLayoutSettings: () -> Unit = {},
     onContentFocused: () -> Unit
 ) {
     val heroButtonFr = remember { FocusRequester() }
@@ -191,12 +193,16 @@ fun HomeScreen(
     LaunchedEffect(reorderStartPkg) {
         val pkg = reorderStartPkg ?: return@LaunchedEffect
         val pkgs = orderedRecentApps.map { it.app.packageName }
-        if (pkg in pkgs) {
+        if (homePrefs.showApps && pkg in pkgs) {
             reorderPkgs = pkgs
             reorderTargetPkg = pkg
             reorderMode = true
         }
         onReorderStartConsumed()
+    }
+
+    LaunchedEffect(homePrefs.showApps) {
+        if (!homePrefs.showApps) finishReorder()
     }
 
     LaunchedEffect(reorderMode, reorderTargetPkg) {
@@ -309,50 +315,56 @@ fun HomeScreen(
     ) {
         val compact = maxHeight < 520.dp
         val edge = if (compact) 24.dp else 30.dp
+        val showHeroSection = homePrefs.showHero && heroItem != null
+        val showAppsSection = homePrefs.showApps && recent.isNotEmpty()
+        val showClockSection = homePrefs.showClock || (homePrefs.showWeather && weather != null)
         when {
             !loaded -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Загружаем приложения…", color = KwTextDim, fontSize = 15.sp)
                 }
             }
-            heroItem == null && recEntries.isEmpty() && recent.isEmpty() -> EmptyAppsView()
+            !homePrefs.hasVisibleContent -> HomeHiddenView(onOpenLayoutSettings = onOpenLayoutSettings)
+            !showHeroSection && !showAppsSection && !showClockSection -> EmptyAppsView()
             else -> {
                 // Живой фон: медленный градиент с цветовыми пятнами, приглушённый под карточками.
                 LivingBackground(Modifier.fillMaxSize())
 
-                // Full-bleed artwork, like streaming TV launchers: poster fills the content area.
-                HomeBackdrop(heroItem, compact)
+                if (showHeroSection) {
+                    // Full-bleed artwork, like streaming TV launchers: poster fills the content area.
+                    HomeBackdrop(heroItem, compact)
 
-                // Readability scrims: fade the artwork into the theme background on the left and bottom.
-                val scrim = if (KwIsLight) KwBg else Color.Black
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.00f to scrim.copy(alpha = 0.96f),
-                                0.26f to scrim.copy(alpha = 0.90f),
-                                0.46f to scrim.copy(alpha = 0.64f),
-                                0.66f to scrim.copy(alpha = 0.20f),
-                                0.86f to scrim.copy(alpha = 0.12f),
-                                1.00f to scrim.copy(alpha = 0.48f)
+                    // Readability scrims: fade the artwork into the theme background on the left and bottom.
+                    val scrim = if (KwIsLight) KwBg else Color.Black
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.00f to scrim.copy(alpha = 0.96f),
+                                    0.26f to scrim.copy(alpha = 0.90f),
+                                    0.46f to scrim.copy(alpha = 0.64f),
+                                    0.66f to scrim.copy(alpha = 0.20f),
+                                    0.86f to scrim.copy(alpha = 0.12f),
+                                    1.00f to scrim.copy(alpha = 0.48f)
+                                )
                             )
-                        )
-                )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to scrim.copy(alpha = 0.34f),
-                                0.18f to scrim.copy(alpha = 0.08f),
-                                0.48f to scrim.copy(alpha = 0.10f),
-                                0.72f to scrim.copy(alpha = 0.66f),
-                                0.87f to scrim.copy(alpha = 0.94f),
-                                1.00f to scrim.copy(alpha = 1.00f)
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to scrim.copy(alpha = 0.34f),
+                                    0.18f to scrim.copy(alpha = 0.08f),
+                                    0.48f to scrim.copy(alpha = 0.10f),
+                                    0.72f to scrim.copy(alpha = 0.66f),
+                                    0.87f to scrim.copy(alpha = 0.94f),
+                                    1.00f to scrim.copy(alpha = 1.00f)
+                                )
                             )
-                        )
-                )
+                    )
+                }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -361,7 +373,7 @@ fun HomeScreen(
                         bottom = 22.dp
                     )
                 ) {
-                    if (heroItem != null) {
+                    if (showHeroSection) {
                         item(key = "hero") {
                             HomeHero(
                                 item = heroItem,
@@ -397,7 +409,7 @@ fun HomeScreen(
                         }
                     }
 
-                    if (recent.isNotEmpty()) {
+                    if (showAppsSection) {
                         item(key = "recent") {
                             Column(Modifier.fillMaxWidth()) {
                                 Spacer(Modifier.height(if (compact) 16.dp else 22.dp))
@@ -415,7 +427,7 @@ fun HomeScreen(
                                     apps = homeApps.take(MAX_RECENT),
                                     compact = compact,
                                     edge = edge,
-                                    firstFocusRequester = if (heroItem == null && !reorderMode) {
+                                    firstFocusRequester = if (!showHeroSection && !reorderMode) {
                                         firstRecentFr
                                     } else {
                                         null
@@ -441,21 +453,24 @@ fun HomeScreen(
                     }
                 }
 
-                HomeClock(
-                    weather = weather,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(
-                            top = if (compact) 14.dp else 22.dp,
-                            end = if (compact) 24.dp else 32.dp
-                        )
-                )
+                if (showClockSection) {
+                    HomeClock(
+                        weather = if (homePrefs.showWeather) weather else null,
+                        showClock = homePrefs.showClock,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = if (compact) 14.dp else 22.dp,
+                                end = if (compact) 24.dp else 32.dp
+                            )
+                    )
+                }
 
-                LaunchedEffect(loaded, heroItem?.title, homeApps.size) {
+                LaunchedEffect(loaded, showHeroSection, showAppsSection, heroItem?.title, homeApps.size) {
                     if (!loaded || reorderMode) return@LaunchedEffect
                     val key = when {
-                        heroItem != null -> "hero"
-                        homeApps.isNotEmpty() -> "recent0"
+                        showHeroSection -> "hero"
+                        showAppsSection && homeApps.isNotEmpty() -> "recent0"
                         else -> return@LaunchedEffect
                     }
                     val target = if (key == "hero") heroButtonFr else firstRecentFr
@@ -498,7 +513,7 @@ fun HomeScreen(
 
 /** Стеклянная пилюля часов и погоды в правом верхнем углу главной. */
 @Composable
-private fun HomeClock(weather: WeatherNow?, modifier: Modifier = Modifier) {
+private fun HomeClock(weather: WeatherNow?, showClock: Boolean = true, modifier: Modifier = Modifier) {
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
@@ -544,23 +559,27 @@ private fun HomeClock(weather: WeatherNow?, modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.Black,
                 maxLines = 1
             )
-            Spacer(Modifier.width(9.dp))
-            Box(
-                Modifier
-                    .width(1.dp)
-                    .height(14.dp)
-                    .background(kwHairline(0.24f))
-            )
-            Spacer(Modifier.width(9.dp))
+            if (showClock) {
+                Spacer(Modifier.width(9.dp))
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(14.dp)
+                        .background(kwHairline(0.24f))
+                )
+                Spacer(Modifier.width(9.dp))
+            }
         }
-        Text(
-            text = formatClock(now),
-            color = KwText.copy(alpha = 0.95f),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.4.sp,
-            maxLines = 1
-        )
+        if (showClock) {
+            Text(
+                text = formatClock(now),
+                color = KwText.copy(alpha = 0.95f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1013,6 +1032,42 @@ private fun AllAppsPosterCard(
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp)
         )
+    }
+}
+
+@Composable
+private fun HomeHiddenView(onOpenLayoutSettings: () -> Unit) {
+    val view = LocalView.current
+    val actionFr = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        requestFocusNow(view = view, requester = actionFr, delayMs = 80L)
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(KwBg),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "Все разделы главной скрыты",
+                color = KwText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Включите нужные блоки в настройках главного экрана",
+                color = KwTextDim,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            PillButton(
+                text = "Настроить главную",
+                onClick = onOpenLayoutSettings,
+                focusRequester = actionFr
+            )
+        }
     }
 }
 

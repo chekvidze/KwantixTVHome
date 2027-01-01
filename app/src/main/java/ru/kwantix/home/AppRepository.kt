@@ -251,6 +251,13 @@ object AppRepository {
             .apply()
     }
 
+    /** Сбрасывает кэши иконок/баннеров после восстановления резервной копии. */
+    fun invalidateCachesAfterRestore() {
+        cache.clear()
+        cacheStamp.clear()
+        customBannerCache.clear()
+    }
+
     fun resetLocalStats(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val editor = prefs.edit()

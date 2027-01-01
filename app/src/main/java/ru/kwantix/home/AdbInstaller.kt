@@ -40,6 +40,14 @@ sealed interface AdbInstallResult {
     data class Failed(val message: String, val detail: String? = null) : AdbInstallResult
 }
 
+/** Итог удаления приложения через ADB. */
+sealed interface AdbUninstallResult {
+    data object Uninstalled : AdbUninstallResult
+    data class Unavailable(val detail: String? = null) : AdbUninstallResult
+    data class AuthPending(val detail: String? = null) : AdbUninstallResult
+    data class Failed(val message: String, val detail: String? = null) : AdbUninstallResult
+}
+
 internal fun readAdbSettingEnabled(context: Context): Boolean {
     return try {
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) != 0
@@ -169,6 +177,61 @@ object AdbInstaller {
         _authorized.value = true
         return try {
             installOverAdb(ok.dadb, ok.cmdSupported, apks, onProgress)
+        } finally {
+            closeQuietly(ok.dadb)
+        }
+    }
+
+    /**
+     * Удаляет приложение через ADB-консоль (`pm/cmd package uninstall --user 0`).
+     * Блокирующая функция: вызывать только из фонового потока.
+     */
+    fun uninstall(context: Context, packageName: String): AdbUninstallResult {
+        val appContext = context.applicationContext
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || !Regex("^[A-Za-z0-9_.]+$").matches(pkg)) {
+            return AdbUninstallResult.Failed("Некорректное имя пакета")
+        }
+        val connection = try {
+            connect(appContext, INSTALL_SOCKET_TIMEOUT_MS)
+        } catch (e: Throwable) {
+            return AdbUninstallResult.Unavailable(e.message)
+        }
+        val ok = when (connection) {
+            is Connection.Pending -> {
+                _authorized.value = false
+                return AdbUninstallResult.AuthPending(connection.detail)
+            }
+            is Connection.Unavailable -> return AdbUninstallResult.Unavailable(connection.detail)
+            is Connection.Ok -> connection
+        }
+        _authorized.value = true
+        return try {
+            val bin = if (ok.cmdSupported) "cmd package" else "pm"
+            val output = shellOutput(ok.dadb, "$bin uninstall --user 0 $pkg")
+            if (output.contains("Success", ignoreCase = true)) {
+                AdbUninstallResult.Uninstalled
+            } else if (output.contains("DELETE_FAILED_DEVICE_POLICY_MANAGER") ||
+                output.contains("DEVICE_POLICY_MANAGER") ||
+                output.contains("not allowed", ignoreCase = true)
+            ) {
+                AdbUninstallResult.Failed(
+                    "Система запрещает удаление этого приложения",
+                    short(output)
+                )
+            } else if (output.contains("not installed", ignoreCase = true) ||
+                output.contains("Unknown package", ignoreCase = true)
+            ) {
+                AdbUninstallResult.Failed("Приложение не установлено", short(output))
+            } else {
+                AdbUninstallResult.Failed("Не удалось удалить через ADB", short(output))
+            }
+        } catch (e: AdbTimeoutException) {
+            AdbUninstallResult.Failed("ТВ не ответил вовремя", short(e.message))
+        } catch (e: AdbException) {
+            AdbUninstallResult.Failed("Потеряна связь с ADB", short(e.message))
+        } catch (e: Throwable) {
+            AdbUninstallResult.Failed("Не удалось удалить приложение", short(e.message))
         } finally {
             closeQuietly(ok.dadb)
         }

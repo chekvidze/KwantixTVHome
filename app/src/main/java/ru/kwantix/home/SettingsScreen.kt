@@ -1,5 +1,6 @@
 package ru.kwantix.home
 
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -64,11 +65,18 @@ fun SettingsScreen(
     channels: ChannelsInfo,
     parentalEnabled: Boolean,
     parentalHasPin: Boolean,
+    parentalRevision: Int = 0,
+    homePrefs: HomePrefs = HomePrefs(),
+    blockedApps: List<AppItem> = emptyList(),
     onParentalChanged: () -> Unit,
     onOpenChannelSettings: () -> Unit,
     onOpenAdbSettings: () -> Unit,
     onOpenFavouriteSettings: () -> Unit,
     onOpenShortsFilterSettings: () -> Unit,
+    onOpenHomeLayoutSettings: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
+    onBackupExport: () -> Unit = {},
+    onBackupRestore: () -> Unit = {},
     onOpenUsageSettings: () -> Unit,
     onOpenHomeSettings: () -> Unit,
     onRequestWatchNextPermission: () -> Unit,
@@ -85,12 +93,50 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showWeatherDialog by remember { mutableStateOf(false) }
     var showParentalMenu by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var showBackupMenu by remember { mutableStateOf(false) }
+    var showBlockedApps by remember { mutableStateOf(false) }
+    var showWatchLimitDialog by remember { mutableStateOf(false) }
+    var pendingAfterPin by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var sleepStatus by remember { mutableStateOf(sleepStatusText(context)) }
     var pinFlow by remember { mutableStateOf<ParentalPinStage?>(null) }
     var newPin by remember { mutableStateOf("") }
     var favCount by remember { mutableStateOf(0) }
     var shortsFilterCount by remember { mutableStateOf(0) }
     var weatherCity by remember { mutableStateOf(WeatherStore.city(context)) }
     var weatherSummary by remember { mutableStateOf(WeatherStore.loadCached(context, weatherCity)) }
+    val updateState by UpdateManager.state.collectAsState()
+    val settingsPinOn = remember(parentalRevision, parentalEnabled) {
+        parentalEnabled && ParentalControl.isSettingsPinEnabled(context)
+    }
+    val blockedAppSet = remember(parentalRevision) { ParentalControl.blockedApps(context) }
+    val watchLimit = remember(parentalRevision) { ParentalControl.watchLimitMinutes(context) }
+
+    fun requireCurrentPin(action: () -> Unit) {
+        pendingAfterPin = action
+        pinFlow = ParentalPinStage.CurrentForAction
+    }
+
+    val applyWatchLimit: (Int) -> Unit = { minutes ->
+        val change = {
+            ParentalControl.setWatchLimitMinutes(context, minutes)
+            onParentalChanged()
+            Toast.makeText(
+                context,
+                if (minutes > 0) {
+                    "Лимит просмотра: ${SleepTimerStore.durationLabel(minutes)} в день"
+                } else {
+                    "Лимит просмотра выключен"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        if (ParentalControl.isEnabled(context)) {
+            requireCurrentPin(change)
+        } else {
+            change()
+        }
+    }
 
     LaunchedEffect(weatherCity) {
         val cached = WeatherStore.loadCached(context, weatherCity)
@@ -108,6 +154,8 @@ fun SettingsScreen(
             }
             if (counts.first != favCount) favCount = counts.first
             if (counts.second != shortsFilterCount) shortsFilterCount = counts.second
+            val freshSleep = sleepStatusText(context)
+            if (freshSleep != sleepStatus) sleepStatus = freshSleep
             delay(1500L)
         }
     }
@@ -143,6 +191,26 @@ fun SettingsScreen(
                 statusColor = KwAccent,
                 actionLabel = "Выбрать",
                 onClick = { showWeatherDialog = true },
+                onFocused = onContentFocused
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                title = "Главный экран",
+                description = "Какие разделы показывать на главной: рекомендации, приложения, погода, часы и заставка",
+                status = if (homePrefs.hiddenCount == 0) "Все разделы" else "Скрыто: ${homePrefs.hiddenCount}",
+                statusColor = if (homePrefs.hiddenCount == 0) KwGreen else KwGold,
+                actionLabel = "Настроить",
+                onClick = onOpenHomeLayoutSettings,
+                onFocused = onContentFocused
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                title = "Таймер сна",
+                description = "Выключить плеер и вернуться на главную через заданное время или после окончания передачи",
+                status = sleepStatus,
+                statusColor = if (sleepStatus == "Выключен") KwGold else KwGreen,
+                actionLabel = "Настроить",
+                onClick = { showSleepDialog = true },
                 onFocused = onContentFocused
             )
             Spacer(Modifier.height(10.dp))
@@ -203,7 +271,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
             SettingRow(
                 title = "Родительский контроль",
-                description = "PIN-код для каналов 18+ и каналов, заблокированных долгим нажатием в разделе «Каналы»",
+                description = "PIN для каналов 18+, заблокированных приложений и настроек, а также дневной лимит просмотра",
                 status = when {
                     !parentalHasPin -> "PIN не задан"
                     parentalEnabled -> "Включён"
@@ -252,6 +320,39 @@ fun SettingsScreen(
                 statusColor = if (hiddenApps.isEmpty()) KwGreen else KwGold,
                 actionLabel = "Показать",
                 onClick = { showHiddenDialog = true },
+                onFocused = onContentFocused
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                title = "Резервная копия",
+                description = "Сохранить или восстановить настройки, плейлисты IPTV и баннеры в JSON-файл",
+                status = null,
+                statusColor = KwGold,
+                actionLabel = "Открыть",
+                onClick = { showBackupMenu = true },
+                onFocused = onContentFocused
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                title = "Проверка обновлений",
+                description = "Найти новую версию на GitHub Releases и установить APK прямо с телевизора",
+                status = updateStatusLabel(updateState),
+                statusColor = when (updateState) {
+                    is UpdateManager.UpdateState.Available,
+                    is UpdateManager.UpdateState.Downloading,
+                    is UpdateManager.UpdateState.Installing,
+                    is UpdateManager.UpdateState.PermissionNeeded,
+                    is UpdateManager.UpdateState.Installed -> KwGreen
+                    is UpdateManager.UpdateState.Failed -> KwGold
+                    else -> KwTextDim
+                },
+                actionLabel = when (updateState) {
+                    is UpdateManager.UpdateState.Checking -> "Проверка…"
+                    is UpdateManager.UpdateState.Downloading -> "Загрузка…"
+                    is UpdateManager.UpdateState.Installing -> "Установка…"
+                    else -> "Проверить"
+                },
+                onClick = onOpenUpdates,
                 onFocused = onContentFocused
             )
             Spacer(Modifier.height(10.dp))
@@ -326,6 +427,48 @@ fun SettingsScreen(
                 }
             )
         }
+        if (parentalHasPin) {
+            actions.add(
+                DialogAction(label = "Заблокированные приложения") {
+                    showParentalMenu = false
+                    showBlockedApps = true
+                }
+            )
+            actions.add(
+                DialogAction(
+                    label = if (settingsPinOn) "Выключить PIN для настроек" else "Включить PIN для настроек"
+                ) {
+                    showParentalMenu = false
+                    val target = !settingsPinOn
+                    val change = {
+                        ParentalControl.setSettingsPinEnabled(context, target)
+                        onParentalChanged()
+                        Toast.makeText(
+                            context,
+                            if (target) "Настройки будут требовать PIN" else "PIN для настроек выключен",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    if (ParentalControl.isEnabled(context)) {
+                        requireCurrentPin(change)
+                    } else {
+                        change()
+                    }
+                }
+            )
+            actions.add(
+                DialogAction(
+                    label = if (watchLimit > 0) {
+                        "Дневной лимит: ${SleepTimerStore.durationLabel(watchLimit)}"
+                    } else {
+                        "Дневной лимит просмотра"
+                    }
+                ) {
+                    showParentalMenu = false
+                    showWatchLimitDialog = true
+                }
+            )
+        }
         actions.add(
             DialogAction(label = "Отмена") { showParentalMenu = false }
         )
@@ -333,7 +476,7 @@ fun SettingsScreen(
             title = "Родительский контроль",
             subtitle = when {
                 !parentalHasPin -> "Задайте 4-значный PIN-код"
-                parentalEnabled -> "Включён · каналы 18+ и заблокированные просят PIN"
+                parentalEnabled -> "Включён · каналы 18+, приложения, настройки и лимит времени"
                 else -> "Выключен · блокировки не действуют"
             },
             actions = actions,
@@ -403,7 +546,134 @@ fun SettingsScreen(
             },
             onDismiss = { pinFlow = null }
         )
+        ParentalPinStage.CurrentForAction -> ParentalPinDialog(
+            title = "Текущий PIN-код",
+            subtitle = "Введите действующий PIN, чтобы изменить настройку",
+            validate = { pin -> ParentalControl.verifyPin(context, pin) },
+            onSuccess = {
+                pinFlow = null
+                val action = pendingAfterPin
+                pendingAfterPin = null
+                action?.invoke()
+            },
+            onDismiss = {
+                pinFlow = null
+                pendingAfterPin = null
+            }
+        )
         null -> Unit
+    }
+
+    if (showSleepDialog) {
+        val now = System.currentTimeMillis()
+        val active = SleepTimerStore.hasActive(context, now)
+        val actions = ArrayList<DialogAction>()
+        SleepTimerStore.DURATIONS_MIN.forEach { minutes ->
+            actions.add(
+                DialogAction(label = SleepTimerStore.durationLabel(minutes)) {
+                    SleepTimerStore.setMinutes(context, minutes)
+                    showSleepDialog = false
+                    sleepStatus = sleepStatusText(context)
+                    Toast.makeText(
+                        context,
+                        "Таймер сна: ${SleepTimerStore.durationLabel(minutes)}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+        actions.add(
+            DialogAction(label = "До конца передачи") {
+                SleepTimerStore.setUntilProgramEnd(context)
+                showSleepDialog = false
+                sleepStatus = sleepStatusText(context)
+                Toast.makeText(
+                    context,
+                    "Таймер сна сработает в конце текущей передачи",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+        if (active) {
+            actions.add(
+                DialogAction(label = "Выключить таймер") {
+                    SleepTimerStore.clear(context)
+                    showSleepDialog = false
+                    sleepStatus = sleepStatusText(context)
+                }
+            )
+        }
+        actions.add(DialogAction(label = "Отмена") { showSleepDialog = false })
+        KwActionDialog(
+            title = "Таймер сна",
+            subtitle = "Плеер закроется и лаунчер вернётся на главную",
+            actions = actions,
+            onDismiss = { showSleepDialog = false }
+        )
+    }
+
+    if (showBackupMenu) {
+        KwActionDialog(
+            title = "Резервная копия",
+            subtitle = "Настройки, плейлисты IPTV и баннеры сохраняются в JSON-файл через файловый менеджер",
+            actions = listOf(
+                DialogAction(label = "Сохранить копию") {
+                    showBackupMenu = false
+                    onBackupExport()
+                },
+                DialogAction(label = "Восстановить из файла") {
+                    showBackupMenu = false
+                    onBackupRestore()
+                },
+                DialogAction(label = "Отмена") { showBackupMenu = false }
+            ),
+            onDismiss = { showBackupMenu = false }
+        )
+    }
+
+    if (showWatchLimitDialog) {
+        val limits = listOf(0, 30, 60, 120, 180)
+        val actions = ArrayList<DialogAction>()
+        limits.forEach { minutes ->
+            val label = if (minutes == 0) {
+                "Выключен"
+            } else {
+                "${SleepTimerStore.durationLabel(minutes)} в день" +
+                    if (minutes == watchLimit) " · выбран" else ""
+            }
+            actions.add(
+                DialogAction(label = label) {
+                    showWatchLimitDialog = false
+                    applyWatchLimit(minutes)
+                }
+            )
+        }
+        actions.add(DialogAction(label = "Отмена") { showWatchLimitDialog = false })
+        KwActionDialog(
+            title = "Дневной лимит просмотра",
+            subtitle = "IPTV, «Любимое» и «Шортсы» перестанут открываться после исчерпания лимита",
+            actions = actions,
+            onDismiss = { showWatchLimitDialog = false }
+        )
+    }
+
+    if (showBlockedApps && pinFlow == null) {
+        BlockedAppsDialog(
+            apps = blockedApps,
+            blockedPackages = blockedAppSet,
+            onToggle = { app, blocked ->
+                val change = {
+                    ParentalControl.setAppBlocked(context, app.packageName, blocked)
+                    onParentalChanged()
+                }
+                if (ParentalControl.isEnabled(context)) {
+                    requireCurrentPin(change)
+                } else {
+                    change()
+                }
+            },
+            onDismiss = { showBlockedApps = false }
+        )
     }
 
     if (showThemeDialog) {
@@ -455,7 +725,36 @@ fun SettingsScreen(
     }
 }
 
-private enum class ParentalPinStage { Create, Confirm, CurrentForChange, CurrentForDisable }
+private fun sleepStatusText(context: Context): String {
+    val now = System.currentTimeMillis()
+    if (SleepTimerStore.isUntilProgramEnd(context)) {
+        return if (SleepTimerStore.deadline(context) > now) {
+            "До конца передачи · ${SleepTimerStore.formatRemaining(SleepTimerStore.remainingMs(context, now))}"
+        } else {
+            "До конца передачи"
+        }
+    }
+    val deadline = SleepTimerStore.deadline(context)
+    return if (deadline > now) {
+        "Осталось ${SleepTimerStore.formatRemaining(SleepTimerStore.remainingMs(context, now))}"
+    } else {
+        "Выключен"
+    }
+}
+
+private fun updateStatusLabel(state: UpdateManager.UpdateState): String? = when (state) {
+    UpdateManager.UpdateState.Idle -> null
+    UpdateManager.UpdateState.Checking -> "Проверка…"
+    is UpdateManager.UpdateState.UpToDate -> "Актуально"
+    is UpdateManager.UpdateState.Available -> "Доступна ${state.info.version}"
+    is UpdateManager.UpdateState.Downloading -> "Загрузка ${state.progress}%"
+    is UpdateManager.UpdateState.Installing -> "Установка…"
+    is UpdateManager.UpdateState.PermissionNeeded -> "Нужно разрешение"
+    is UpdateManager.UpdateState.Installed -> "Установлено"
+    is UpdateManager.UpdateState.Failed -> "Ошибка"
+}
+
+private enum class ParentalPinStage { Create, Confirm, CurrentForChange, CurrentForDisable, CurrentForAction }
 
 @Composable
 private fun SettingRow(

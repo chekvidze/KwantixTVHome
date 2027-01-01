@@ -1,5 +1,6 @@
 package ru.kwantix.home
 
+import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -152,6 +154,17 @@ fun KwantixHomeApp(homeResetTick: Int) {
     var pinDialog by remember { mutableStateOf<PinDialogRequest?>(null) }
     var parentalUnlockedAt by remember { mutableStateOf(0L) }
     var parentalVersion by remember { mutableStateOf(0) }
+    var settingsUnlockedAt by remember { mutableStateOf(0L) }
+    var homePrefs by remember { mutableStateOf(HomePrefsStore.load(context)) }
+    var showHomePrefs by remember { mutableStateOf(false) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var autoUpdatePrompted by remember { mutableStateOf(false) }
+    var silentCheckActive by remember { mutableStateOf(false) }
+    var showLimitReachedDialog by remember { mutableStateOf(false) }
+    var appResumed by remember { mutableStateOf(true) }
+    var uninstallTarget by remember { mutableStateOf<AppItem?>(null) }
+    val updateState by UpdateManager.state.collectAsState()
 
     // Splash-приветствие, заставка ожидания и погода на главной.
     var showSplash by remember { mutableStateOf(true) }
@@ -266,33 +279,53 @@ fun KwantixHomeApp(homeResetTick: Int) {
         }
     }
 
+    val guardBlockedApp: (String?, String, () -> Unit) -> Unit = { packageName, label, action ->
+        if (!packageName.isNullOrBlank() && ParentalControl.isAppBlocked(context, packageName)) {
+            pinDialog = PinDialogRequest(
+                title = "Родительский контроль",
+                subtitle = "«$label» защищено PIN-кодом. Введите PIN, чтобы открыть.",
+                action = action
+            )
+        } else {
+            action()
+        }
+    }
+
     val launchApp: (AppItem) -> Unit = { app ->
-        if (!AppRepository.launchApp(context, app)) {
-            Toast.makeText(
-                context,
-                "Не удалось открыть «${app.label}»",
-                Toast.LENGTH_SHORT
-            ).show()
+        guardBlockedApp(app.packageName, app.label) {
+            if (!AppRepository.launchApp(context, app)) {
+                Toast.makeText(
+                    context,
+                    "Не удалось открыть «${app.label}»",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
     val launchWatchNext: (WatchNextItem) -> Unit = { item ->
-        if (!AppRepository.launchWatchNext(context, item)) {
-            Toast.makeText(
-                context,
-                "Не удалось открыть «${item.title}»",
-                Toast.LENGTH_SHORT
-            ).show()
+        guardBlockedApp(item.packageName, item.appLabel) {
+            if (!AppRepository.launchWatchNext(context, item)) {
+                Toast.makeText(
+                    context,
+                    "Не удалось открыть «${item.title}»",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
     val launchFeatured: (FeaturedItem) -> Unit = { item ->
-        if (!AppRepository.launchFeatured(context, item)) {
-            Toast.makeText(
-                context,
-                "Не удалось открыть «${item.title}»",
-                Toast.LENGTH_SHORT
-            ).show()
+        val pkg = item.packageName ?: item.app?.packageName
+        val label = item.app?.label ?: item.title
+        guardBlockedApp(pkg, label) {
+            if (!AppRepository.launchFeatured(context, item)) {
+                Toast.makeText(
+                    context,
+                    "Не удалось открыть «${item.title}»",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -354,14 +387,136 @@ fun KwantixHomeApp(homeResetTick: Int) {
         }
     }
 
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val target = uninstallTarget
+        uninstallTarget = null
+        refreshTick++
+        if (result.resultCode == Activity.RESULT_OK && target != null) {
+            Toast.makeText(
+                context,
+                "«${target.label}» удалено",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val launchSystemUninstall: (AppItem) -> Unit = { app ->
+        uninstallTarget = app
+        val uninstall = Intent(
+            Intent.ACTION_UNINSTALL_PACKAGE,
+            Uri.fromParts("package", app.packageName, null)
+        ).putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        val launched = try {
+            uninstallLauncher.launch(uninstall)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!launched) {
+            val deleted = try {
+                uninstallLauncher.launch(
+                    Intent(
+                        Intent.ACTION_DELETE,
+                        Uri.fromParts("package", app.packageName, null)
+                    )
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (!deleted) {
+                val details = try {
+                    uninstallLauncher.launch(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", app.packageName, null)
+                        )
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!details) {
+                    uninstallTarget = null
+                    Toast.makeText(
+                        context,
+                        "Не удалось открыть удаление «${app.label}»",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val requestUninstall: (AppItem) -> Unit = { app ->
+        if (isAdbEnabled(context) && AdbInstaller.authorized.value == true) {
+            Toast.makeText(
+                context,
+                "Удаляю «${app.label}» через ADB…",
+                Toast.LENGTH_SHORT
+            ).show()
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    AdbInstaller.uninstall(context, app.packageName)
+                }
+                when (result) {
+                    is AdbUninstallResult.Uninstalled -> {
+                        refreshTick++
+                        Toast.makeText(
+                            context,
+                            "«${app.label}» удалено",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    is AdbUninstallResult.Failed -> {
+                        Toast.makeText(
+                            context,
+                            "${result.message} · открою системное удаление",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        launchSystemUninstall(app)
+                    }
+                    is AdbUninstallResult.Unavailable,
+                    is AdbUninstallResult.AuthPending -> launchSystemUninstall(app)
+                }
+            }
+        } else {
+            launchSystemUninstall(app)
+        }
+    }
+
+    val backupCreateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    BackupManager.export(context, uri)
+                }
+                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val backupOpenLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) pendingRestoreUri = uri
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 lastActivityAt = SystemClock.uptimeMillis()
+                appResumed = true
                 refreshTick++
             } else if (event == Lifecycle.Event.ON_STOP) {
-                // Уход из лаунчера завершает сессию разблокировки каналов.
+                // Уход из лаунчера завершает сессию разблокировки каналов и настроек.
                 parentalUnlockedAt = 0L
+                settingsUnlockedAt = 0L
+                appResumed = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -391,7 +546,112 @@ fun KwantixHomeApp(homeResetTick: Int) {
             channelMenu = null
             pinDialog = null
             parentalUnlockedAt = 0L
+            settingsUnlockedAt = 0L
+            showHomePrefs = false
+            pendingRestoreUri = null
+            showUpdateDialog = false
+            showLimitReachedDialog = false
+            showScreensaver = false
+            uninstallTarget = null
             refreshTick++
+        }
+    }
+
+    // Автопроверка обновлений при старте (не чаще раза в 12 часов).
+    LaunchedEffect(Unit) {
+        if (UpdateManager.shouldAutoCheck(context)) {
+            silentCheckActive = true
+            UpdateManager.check(context, silent = true)
+        }
+    }
+
+    LaunchedEffect(updateState) {
+        val s = updateState
+        if (silentCheckActive) {
+            if (s is UpdateManager.UpdateState.Available) {
+                silentCheckActive = false
+                if (!autoUpdatePrompted) {
+                    autoUpdatePrompted = true
+                    showUpdateDialog = true
+                }
+            } else if (s is UpdateManager.UpdateState.UpToDate ||
+                s is UpdateManager.UpdateState.Failed ||
+                s is UpdateManager.UpdateState.Idle
+            ) {
+                silentCheckActive = false
+            }
+        }
+    }
+
+    // Таймер сна: по истечении выключаем плееры, выходим на главную и показываем заставку.
+    // Режим «до конца передачи» получит дедлайн в плеере, когда тот узнает конец передачи.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000L)
+            val now = System.currentTimeMillis()
+            if (SleepTimerStore.isExpired(context, now)) {
+                SleepTimerStore.clear(context)
+                playingChannel = null
+                favPlaying = null
+                appMenu = null
+                channelMenu = null
+                showPlaylists = false
+                showAdbSettings = false
+                showFavouriteManager = false
+                showShortsFilter = false
+                showHomePrefs = false
+                screenName = Screen.Home.name
+                lastActivityAt = SystemClock.uptimeMillis()
+                showScreensaver = true
+            }
+        }
+    }
+
+    // Дневной лимит просмотра: считаем секунды в IPTV, «Любимом» и «Шортсах»,
+    // раз в 5 секунд сбрасываем накопленное в SharedPreferences.
+    LaunchedEffect(Unit) {
+        var pendingMs = 0L
+        var sinceFlush = 0L
+        while (true) {
+            delay(1_000L)
+            val watching = appResumed &&
+                (playingChannel != null || favPlaying != null || screenName == Screen.Shorts.name)
+            val limitMin = ParentalControl.watchLimitMinutes(context)
+            if (!watching || !ParentalControl.isEnabled(context) || limitMin <= 0) {
+                if (pendingMs > 0L) {
+                    ParentalControl.addWatchMs(context, pendingMs)
+                    pendingMs = 0L
+                    sinceFlush = 0L
+                }
+                continue
+            }
+            if (ParentalControl.isLimitBypassedToday(context)) {
+                if (pendingMs > 0L) {
+                    ParentalControl.addWatchMs(context, pendingMs)
+                    pendingMs = 0L
+                    sinceFlush = 0L
+                }
+                continue
+            }
+            pendingMs += 1_000L
+            sinceFlush += 1_000L
+            if (sinceFlush >= 5_000L) {
+                ParentalControl.addWatchMs(context, pendingMs)
+                pendingMs = 0L
+                sinceFlush = 0L
+            }
+            val used = ParentalControl.watchUsedMs(context) + pendingMs
+            if (used >= limitMin * 60_000L) {
+                if (pendingMs > 0L) {
+                    ParentalControl.addWatchMs(context, pendingMs)
+                    pendingMs = 0L
+                    sinceFlush = 0L
+                }
+                playingChannel = null
+                favPlaying = null
+                if (screenName == Screen.Shorts.name) screenName = Screen.Home.name
+                showLimitReachedDialog = true
+            }
         }
     }
 
@@ -489,11 +749,14 @@ fun KwantixHomeApp(homeResetTick: Int) {
     }
 
     val screensaverAllowed = screen == Screen.Home &&
+        homePrefs.showScreensaver &&
         playingChannel == null && favPlaying == null &&
         appMenu == null && channelMenu == null && renameTarget == null &&
         pinDialog == null && bannerTarget == null &&
         !showUsageDialog && !sidebarFocused &&
-        !showPlaylists && !showAdbSettings && !showFavouriteManager && !showShortsFilter
+        !showPlaylists && !showAdbSettings && !showFavouriteManager && !showShortsFilter &&
+        !showHomePrefs && !showUpdateDialog && pendingRestoreUri == null &&
+        !showLimitReachedDialog
 
     LaunchedEffect(screen, showScreensaver, screensaverAllowed) {
         if (screen != Screen.Home || showScreensaver || !screensaverAllowed) return@LaunchedEffect
@@ -508,7 +771,9 @@ fun KwantixHomeApp(homeResetTick: Int) {
 
     val focusManager = LocalFocusManager.current
     BackHandler(enabled = playingChannel == null && favPlaying == null) {
-        if (showShortsFilter) {
+        if (showHomePrefs) {
+            showHomePrefs = false
+        } else if (showShortsFilter) {
             showShortsFilter = false
         } else if (showAdbSettings) {
             showAdbSettings = false
@@ -530,7 +795,9 @@ fun KwantixHomeApp(homeResetTick: Int) {
     }
 
     val openChannel: (HomeChannel) -> Unit = { channel ->
-        if (ParentalControl.isRestricted(context, channel) &&
+        if (ParentalControl.watchLimitReached(context)) {
+            showLimitReachedDialog = true
+        } else if (ParentalControl.isRestricted(context, channel) &&
             System.currentTimeMillis() - parentalUnlockedAt >= ParentalControl.UNLOCK_SESSION_MS
         ) {
             pinDialog = PinDialogRequest(
@@ -557,12 +824,18 @@ fun KwantixHomeApp(homeResetTick: Int) {
                     logo = channel.logoUri ?: channel.imageUri
                 )
             )
-        } else if (!AppRepository.openRecommendationChannel(context, channel)) {
-            Toast.makeText(
-                context,
-                "Не удалось открыть «${channel.name}»",
-                Toast.LENGTH_SHORT
-            ).show()
+        } else if (ParentalControl.watchLimitReached(context)) {
+            showLimitReachedDialog = true
+        } else {
+            guardBlockedApp(channel.packageName, channel.name) {
+                if (!AppRepository.openRecommendationChannel(context, channel)) {
+                    Toast.makeText(
+                        context,
+                        "Не удалось открыть «${channel.name}»",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -593,6 +866,85 @@ fun KwantixHomeApp(homeResetTick: Int) {
     val saveHomeOrder: (List<String>) -> Unit = { packages ->
         AppRepository.setHomeOrder(context, packages)
         data = data.copy(homeOrder = packages)
+    }
+
+    val blockedAppsForDialog: List<AppItem> = remember(data.ranked, data.hiddenApps) {
+        (data.ranked.map { it.app } + data.hiddenApps)
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    val showSettingsScreen: (Boolean) -> Unit = { openPlaylists ->
+        appMenu = null
+        channelMenu = null
+        reorderStartPkg = null
+        storeDetailRequest = null
+        storeDetailFromSearch = false
+        showPlaylists = openPlaylists
+        showAdbSettings = false
+        showFavouriteManager = false
+        showShortsFilter = false
+        showHomePrefs = false
+        screenName = Screen.Settings.name
+    }
+
+    val requestOpenSettings: (Boolean) -> Unit = { openPlaylists ->
+        val settingsPinRequired = ParentalControl.isEnabled(context) &&
+            ParentalControl.isSettingsPinEnabled(context) &&
+            settingsUnlockedAt == 0L
+        if (settingsPinRequired) {
+            pinDialog = PinDialogRequest(
+                title = "Настройки защищены",
+                subtitle = "Введите PIN родительского контроля, чтобы открыть настройки",
+                action = {
+                    settingsUnlockedAt = System.currentTimeMillis()
+                    showSettingsScreen(openPlaylists)
+                }
+            )
+        } else {
+            showSettingsScreen(openPlaylists)
+        }
+    }
+
+    val openHomeLayoutSettings: () -> Unit = {
+        showHomePrefs = true
+    }
+
+    val requestBackupExport: () -> Unit = {
+        try {
+            backupCreateLauncher.launch(BackupManager.suggestedFileName())
+        } catch (_: Exception) {
+            Toast.makeText(
+                context,
+                "Не найден файловый менеджер для сохранения копии",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val requestBackupRestore: () -> Unit = {
+        try {
+            backupOpenLauncher.launch(arrayOf("*/*"))
+        } catch (_: Exception) {
+            Toast.makeText(
+                context,
+                "Не найден файловый менеджер для выбора копии",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val openUpdatesFromSettings: () -> Unit = {
+        showUpdateDialog = true
+        val s = UpdateManager.state.value
+        if (s is UpdateManager.UpdateState.Idle ||
+            s is UpdateManager.UpdateState.UpToDate ||
+            s is UpdateManager.UpdateState.Failed ||
+            s is UpdateManager.UpdateState.Installed
+        ) {
+            UpdateManager.resetTransient()
+            UpdateManager.check(context)
+        }
     }
 
     val isChannelLocked: (HomeChannel) -> Boolean = remember(parentalVersion) {
@@ -631,7 +983,17 @@ fun KwantixHomeApp(homeResetTick: Int) {
                 .fillMaxSize()
                 .padding(start = 68.dp)
         ) {
-            when (screen) {
+            if (showHomePrefs) {
+                HomePrefsScreen(
+                    prefs = homePrefs,
+                    onPrefsChange = { updated ->
+                        homePrefs = updated
+                        HomePrefsStore.save(context, updated)
+                    },
+                    onClose = { showHomePrefs = false },
+                    onContentFocused = {}
+                )
+            } else when (screen) {
                     Screen.Search -> SearchScreen(
                         query = query,
                         onQueryChange = { query = it },
@@ -654,6 +1016,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                         recent = data.recent,
                         loaded = loaded,
                         weather = weather,
+                        homePrefs = homePrefs,
                         homeOrder = data.homeOrder,
                         reorderStartPkg = reorderStartPkg,
                         onReorderStartConsumed = { reorderStartPkg = null },
@@ -663,6 +1026,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                         onLaunch = launchApp,
                         onAppLongPress = { appMenu = it },
                         onOpenApps = { screenName = Screen.Apps.name },
+                        onOpenLayoutSettings = openHomeLayoutSettings,
                         onContentFocused = {}
                     )
                     Screen.Channels -> ChannelsScreen(
@@ -673,7 +1037,13 @@ fun KwantixHomeApp(homeResetTick: Int) {
                         onContentFocused = {}
                     )
                     Screen.Favourite -> FavouriteScreen(
-                        onOpenVideo = { request -> favPlaying = request },
+                        onOpenVideo = { request ->
+                            if (ParentalControl.watchLimitReached(context)) {
+                                showLimitReachedDialog = true
+                            } else {
+                                favPlaying = request
+                            }
+                        },
                         focusTick = favFocusTick,
                         onContentFocused = {}
                     )
@@ -740,6 +1110,9 @@ fun KwantixHomeApp(homeResetTick: Int) {
                             channels = channels,
                             parentalEnabled = parentalEnabled,
                             parentalHasPin = parentalHasPin,
+                            parentalRevision = parentalVersion,
+                            homePrefs = homePrefs,
+                            blockedApps = blockedAppsForDialog,
                             onParentalChanged = {
                                 parentalVersion++
                                 parentalUnlockedAt = 0L
@@ -748,6 +1121,10 @@ fun KwantixHomeApp(homeResetTick: Int) {
                             onOpenAdbSettings = { showAdbSettings = true },
                             onOpenFavouriteSettings = { showFavouriteManager = true },
                             onOpenShortsFilterSettings = { showShortsFilter = true },
+                            onOpenHomeLayoutSettings = openHomeLayoutSettings,
+                            onOpenUpdates = openUpdatesFromSettings,
+                            onBackupExport = requestBackupExport,
+                            onBackupRestore = requestBackupRestore,
                             onOpenUsageSettings = openUsageSettings,
                             onOpenHomeSettings = openHomeSettings,
                             onRequestWatchNextPermission = requestTvListings,
@@ -777,13 +1154,20 @@ fun KwantixHomeApp(homeResetTick: Int) {
                 appMenu = null
                 channelMenu = null
                 reorderStartPkg = null
-                showPlaylists = false
-                showAdbSettings = false
-                showFavouriteManager = false
-                showShortsFilter = false
                 storeDetailRequest = null
                 storeDetailFromSearch = false
-                screenName = next.name
+                showHomePrefs = false
+                if (next == Screen.Settings) {
+                    requestOpenSettings(false)
+                } else if (next == Screen.Shorts && ParentalControl.watchLimitReached(context)) {
+                    showLimitReachedDialog = true
+                } else {
+                    showPlaylists = false
+                    showAdbSettings = false
+                    showFavouriteManager = false
+                    showShortsFilter = false
+                    screenName = next.name
+                }
             },
             onFocusChanged = { sidebarFocused = it },
             modifier = Modifier.align(Alignment.TopStart)
@@ -811,11 +1195,48 @@ fun KwantixHomeApp(homeResetTick: Int) {
     }
 
     appMenu?.let { app ->
+        val blockedRaw = app.packageName in ParentalControl.blockedApps(context)
         val actions = ArrayList<DialogAction>()
         actions.add(
             DialogAction(label = "Открыть") {
                 appMenu = null
                 launchApp(app)
+            }
+        )
+        actions.add(
+            DialogAction(
+                label = if (blockedRaw) "Разблокировать приложение" else "Заблокировать приложение"
+            ) {
+                appMenu = null
+                val target = !blockedRaw
+                val applyBlock = {
+                    ParentalControl.setAppBlocked(context, app.packageName, target)
+                    parentalVersion++
+                    Toast.makeText(
+                        context,
+                        when {
+                            target && ParentalControl.isEnabled(context) ->
+                                "«${app.label}» заблокировано · для запуска нужен PIN"
+                            target ->
+                                "«${app.label}» в списке блокировки · включите контроль в Настройках"
+                            else -> "«${app.label}» разблокировано"
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                if (ParentalControl.isEnabled(context)) {
+                    pinDialog = PinDialogRequest(
+                        title = "Родительский контроль",
+                        subtitle = if (target) {
+                            "Введите PIN, чтобы заблокировать «${app.label}»"
+                        } else {
+                            "Введите PIN, чтобы разблокировать «${app.label}»"
+                        },
+                        action = applyBlock
+                    )
+                } else {
+                    applyBlock()
+                }
             }
         )
         val onHome = data.recent.any { entry ->
@@ -872,19 +1293,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
         actions.add(
             DialogAction(label = "Удалить приложение", destructive = true) {
                 appMenu = null
-                try {
-                    val uninstall = Intent(
-                        Intent.ACTION_DELETE,
-                        Uri.fromParts("package", app.packageName, null)
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(uninstall)
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        context,
-                        "Не удалось открыть удаление «${app.label}»",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                requestUninstall(app)
             }
         )
         actions.add(
@@ -1022,6 +1431,78 @@ fun KwantixHomeApp(homeResetTick: Int) {
         )
     }
 
+    pendingRestoreUri?.let { uri ->
+        KwDialog(
+            title = "Восстановить копию?",
+            message = "Текущие настройки, плейлисты и баннеры будут заменены данными из выбранного файла. После восстановления лаунчер перечитает настройки и сбросит кэши.",
+            primaryText = "Восстановить",
+            onPrimary = {
+                pendingRestoreUri = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        BackupManager.restore(context, uri)
+                    }
+                    if (result.ok) {
+                        KwThemeManager.load(context)
+                        AppRepository.invalidateCachesAfterRestore()
+                        IptvRepository.clearCaches(context)
+                        homePrefs = HomePrefsStore.load(context)
+                        weatherCityVersion++
+                        parentalVersion++
+                        parentalUnlockedAt = 0L
+                        settingsUnlockedAt = 0L
+                        refreshTick++
+                    }
+                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                }
+            },
+            secondaryText = "Отмена",
+            onSecondary = { pendingRestoreUri = null },
+            onDismiss = { pendingRestoreUri = null }
+        )
+    }
+
+    if (showLimitReachedDialog) {
+        val limitMinutes = ParentalControl.watchLimitMinutes(context)
+        KwDialog(
+            title = "Дневной лимит просмотра исчерпан",
+            message = "На сегодня лимит ${SleepTimerStore.durationLabel(limitMinutes)} закончился. Введите PIN родительского контроля, чтобы разрешить просмотр до конца дня.",
+            primaryText = "Ввести PIN",
+            onPrimary = {
+                showLimitReachedDialog = false
+                pinDialog = PinDialogRequest(
+                    title = "Родительский контроль",
+                    subtitle = "Введите PIN, чтобы снять лимит просмотра на сегодня",
+                    action = {
+                        ParentalControl.bypassWatchLimitToday(context)
+                        parentalVersion++
+                        Toast.makeText(
+                            context,
+                            "Лимит просмотра снят на сегодня",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            },
+            secondaryText = "Закрыть",
+            onSecondary = { showLimitReachedDialog = false },
+            onDismiss = { showLimitReachedDialog = false }
+        )
+    }
+
+    if (showUpdateDialog) {
+        UpdateStatusDialog(
+            state = updateState,
+            onCheck = {
+                UpdateManager.resetTransient()
+                UpdateManager.check(context)
+            },
+            onInstall = { info -> UpdateManager.downloadAndInstall(context, info) },
+            onRetry = { info -> UpdateManager.retryInstall(context, info) },
+            onDismiss = { showUpdateDialog = false }
+        )
+    }
+
     playingChannel?.let { current ->
         val list = channels.channels.let { all ->
             if (all.any { it.epgKey == current.epgKey }) all else listOf(current)
@@ -1033,11 +1514,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
             onSwitchChannel = openChannel,
             onOpenChannelSettings = {
                 playingChannel = null
-                screenName = Screen.Settings.name
-                showAdbSettings = false
-                showFavouriteManager = false
-                showShortsFilter = false
-                showPlaylists = true
+                requestOpenSettings(true)
             },
             onClose = { playingChannel = null }
         )
