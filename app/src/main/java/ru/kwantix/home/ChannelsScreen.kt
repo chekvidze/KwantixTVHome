@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
@@ -185,17 +184,6 @@ fun ChannelsScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    var showGuide by remember { mutableStateOf(false) }
-    if (showGuide) {
-        TvGuideScreen(
-            info = info,
-            isChannelLocked = isChannelLocked,
-            onOpenChannel = onOpenChannel,
-            onClose = { showGuide = false },
-            onContentFocused = onContentFocused
-        )
-        return
-    }
     val prefs = remember(context) {
         context.getSharedPreferences(CHANNELS_PREFS, Context.MODE_PRIVATE)
     }
@@ -296,7 +284,6 @@ fun ChannelsScreen(
                     categoriesBtnFr = categoriesBtnFr,
                     onSelect = selectCategory,
                     onOpenDialog = { showCategoryDialog = true },
-                    onOpenGuide = { showGuide = true },
                     onContentFocused = onContentFocused
                 )
                 CategoryInfoRow(
@@ -412,7 +399,6 @@ private fun CategoriesRow(
     categoriesBtnFr: FocusRequester,
     onSelect: (String) -> Unit,
     onOpenDialog: () -> Unit,
-    onOpenGuide: () -> Unit,
     onContentFocused: () -> Unit
 ) {
     Row(
@@ -441,22 +427,6 @@ private fun CategoriesRow(
                 }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        PillButton(
-            text = "Телегид",
-            onClick = onOpenGuide,
-            primary = false,
-            compact = true,
-            icon = { tint ->
-                Icon(
-                    imageVector = Icons.Rounded.DateRange,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            onFocused = onContentFocused
-        )
         Spacer(Modifier.width(8.dp))
         PillButton(
             text = "Категории",

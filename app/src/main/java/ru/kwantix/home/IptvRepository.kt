@@ -88,7 +88,7 @@ object IptvRepository {
 
     fun syncStage(): String? = if (syncing) syncStage else null
 
-    /** Полная телепрограмма из кеша — для телегида во встроенном плеере. */
+    /** Полная телепрограмма из кеша — для панели канала в плеере. */
     fun loadEpg(context: Context): IptvEpg? = try {
         loadEpgCache(context)?.epg
     } catch (_: Throwable) {
@@ -475,35 +475,39 @@ object IptvRepository {
         if (cacheFresh && !force) return
         if (!cooldownOver) return
         syncStage = "Загрузка телепрограммы…"
-        val epgUrls = splitEpgUrls(effectiveEpg)
+        val epgSources = splitEpgUrls(effectiveEpg)
         var saved = false
         var lastError: Exception? = null
         val mergedProgs = HashMap<String, List<IptvProgram>>()
         val mergedIcons = HashMap<String, String>()
         var loadedSources = 0
-        for ((index, epgUrl) in epgUrls.withIndex()) {
-            syncStage = if (epgUrls.size > 1) {
-                "Загрузка телепрограммы ${index + 1}/${epgUrls.size}…"
-            } else {
-                "Загрузка телепрограммы…"
-            }
-            try {
-                val epg = loadIptvEpg(parsed.channels, epgUrl) { }
-                if (epg.programs.isNotEmpty() || epg.icons.isNotEmpty()) {
-                    for ((key, list) in epg.programs) {
-                        if (list.isNotEmpty() && mergedProgs[key].isNullOrEmpty()) {
-                            mergedProgs[key] = list
-                        }
-                    }
-                    for ((key, icon) in epg.icons) {
-                        if (icon.isNotBlank()) mergedIcons.putIfAbsent(key, icon)
-                    }
-                    loadedSources++
-                } else if (lastError == null) {
-                    lastError = IOException("нет передач для каналов плейлиста")
+        for ((index, sourceUrl) in epgSources.withIndex()) {
+            val candidates = epgUrlCandidates(sourceUrl)
+            for ((candidateIndex, epgUrl) in candidates.withIndex()) {
+                syncStage = when {
+                    candidates.size > 1 && candidateIndex > 0 -> "Загрузка телепрограммы (резервный адрес)…"
+                    epgSources.size > 1 -> "Загрузка телепрограммы ${index + 1}/${epgSources.size}…"
+                    else -> "Загрузка телепрограммы…"
                 }
-            } catch (e: Exception) {
-                lastError = e
+                try {
+                    val epg = loadIptvEpg(parsed.channels, epgUrl) { }
+                    if (epg.programs.isNotEmpty() || epg.icons.isNotEmpty()) {
+                        for ((key, list) in epg.programs) {
+                            if (list.isNotEmpty() && mergedProgs[key].isNullOrEmpty()) {
+                                mergedProgs[key] = list
+                            }
+                        }
+                        for ((key, icon) in epg.icons) {
+                            if (icon.isNotBlank()) mergedIcons.putIfAbsent(key, icon)
+                        }
+                        loadedSources++
+                        break
+                    } else if (lastError == null) {
+                        lastError = IOException("нет передач для каналов плейлиста")
+                    }
+                } catch (e: Exception) {
+                    lastError = e
+                }
             }
             // Если все каналы плейлиста уже получили программу, остальные источники не нужны.
             if (mergedProgs.isNotEmpty() &&

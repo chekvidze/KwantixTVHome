@@ -544,6 +544,39 @@ fun splitEpgUrls(raw: String): List<String> {
     return out.distinct()
 }
 
+/** Зеркало EPGX: тот же файл epg.xml.gz, но с рабочего для части сетей адреса. */
+private const val EPGX_MIRROR_BASE = "https://iptvx.one"
+
+/**
+ * Адреса для загрузки телепрограммы: для ссылок epgx.net первым идёт зеркало iptvx.one
+ * (epgx.net отдаёт тот же файл, но на некоторых провайдерах загрузка обрывается),
+ * затем исходная ссылка как запасной вариант.
+ */
+fun epgUrlCandidates(raw: String): List<String> {
+    val url = raw.trim()
+    if (url.isEmpty()) return emptyList()
+    val out = ArrayList<String>(2)
+    val parsed = try {
+        URL(url)
+    } catch (_: Exception) {
+        null
+    }
+    val host = parsed?.host?.lowercase(Locale.ROOT)?.removePrefix("www.").orEmpty()
+    if (parsed != null && (host == "epgx.net" || host.endsWith(".epgx.net"))) {
+        val path = parsed.path.orEmpty()
+        val mirrorPath = when {
+            path.isEmpty() || path == "/" -> "/epg/epg.xml.gz"
+            path.equals("/epg.xml.gz", ignoreCase = true) -> "/epg/epg.xml.gz"
+            path.startsWith("/epg/") -> path
+            else -> "/epg$path"
+        }
+        val query = parsed.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        out.add(EPGX_MIRROR_BASE + mirrorPath + query)
+    }
+    if (out.none { it == url }) out.add(url)
+    return out
+}
+
 internal const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
