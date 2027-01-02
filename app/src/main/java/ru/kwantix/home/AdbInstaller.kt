@@ -237,6 +237,36 @@ object AdbInstaller {
         }
     }
 
+    /** Выполняет shell-команду через локальный ADB (для управления ТВ из Кеши). */
+    fun shell(context: Context, command: String, socketTimeoutMs: Int = 15_000): String? {
+        val appContext = context.applicationContext ?: context
+        val connection = try {
+            connect(appContext, socketTimeoutMs)
+        } catch (_: Throwable) {
+            return null
+        }
+        return when (connection) {
+            is Connection.Ok -> {
+                _authorized.value = true
+                try {
+                    shellOutput(connection.dadb, command)
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    closeQuietly(connection.dadb)
+                }
+            }
+            is Connection.Pending -> {
+                _authorized.value = false
+                null
+            }
+            is Connection.Unavailable -> {
+                _authorized.value = false
+                null
+            }
+        }
+    }
+
     private sealed interface Connection {
         data class Ok(val dadb: Dadb, val cmdSupported: Boolean) : Connection
         data class Pending(val detail: String?) : Connection

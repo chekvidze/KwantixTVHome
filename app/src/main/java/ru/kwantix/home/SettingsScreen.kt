@@ -73,6 +73,7 @@ fun SettingsScreen(
     onOpenAdbSettings: () -> Unit,
     onOpenFavouriteSettings: () -> Unit,
     onOpenShortsFilterSettings: () -> Unit,
+    onOpenKeshaSettings: () -> Unit = {},
     onOpenHomeLayoutSettings: () -> Unit = {},
     onOpenUpdates: () -> Unit = {},
     onBackupExport: () -> Unit = {},
@@ -103,6 +104,7 @@ fun SettingsScreen(
     var newPin by remember { mutableStateOf("") }
     var favCount by remember { mutableStateOf(0) }
     var shortsFilterCount by remember { mutableStateOf(0) }
+    var keshaSettings by remember { mutableStateOf(KeshaStore.load(context)) }
     var weatherCity by remember { mutableStateOf(WeatherStore.city(context)) }
     var weatherSummary by remember { mutableStateOf(WeatherStore.loadCached(context, weatherCity)) }
     val updateState by UpdateManager.state.collectAsState()
@@ -154,6 +156,8 @@ fun SettingsScreen(
             }
             if (counts.first != favCount) favCount = counts.first
             if (counts.second != shortsFilterCount) shortsFilterCount = counts.second
+            val freshKesha = withContext(Dispatchers.IO) { KeshaStore.load(context) }
+            if (freshKesha != keshaSettings) keshaSettings = freshKesha
             val freshSleep = sleepStatusText(context)
             if (freshSleep != sleepStatus) sleepStatus = freshSleep
             delay(1500L)
@@ -266,6 +270,20 @@ fun SettingsScreen(
                 statusColor = if (shortsFilterCount > 0) KwGreen else KwGold,
                 actionLabel = "Настроить",
                 onClick = onOpenShortsFilterSettings,
+                onFocused = onContentFocused
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                title = "НейроПомощник «${keshaSettings.displayName}»",
+                description = "ИИ-ассистент в «Поиске»: настройка API и промта по QR-коду, плагин управления ТВ и кнопка «Кеша» рядом со строкой поиска",
+                status = when {
+                    !keshaSettings.configured -> "Не настроен"
+                    keshaSettings.pluginInstalled -> "Готов · плагин ТВ"
+                    else -> "Настроен"
+                },
+                statusColor = if (keshaSettings.configured) KwGreen else KwGold,
+                actionLabel = "Открыть",
+                onClick = onOpenKeshaSettings,
                 onFocused = onContentFocused
             )
             Spacer(Modifier.height(10.dp))

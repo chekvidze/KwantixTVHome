@@ -146,6 +146,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
     var showAdbSettings by remember { mutableStateOf(false) }
     var showFavouriteManager by remember { mutableStateOf(false) }
     var showShortsFilter by remember { mutableStateOf(false) }
+    var showKeshaManager by remember { mutableStateOf(false) }
     var storeDetailRequest by remember { mutableStateOf<StoreApp?>(null) }
     var storeDetailFromSearch by remember { mutableStateOf(false) }
     var forceSyncRequested by remember { mutableStateOf(false) }
@@ -754,7 +755,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
         appMenu == null && channelMenu == null && renameTarget == null &&
         pinDialog == null && bannerTarget == null &&
         !showUsageDialog && !sidebarFocused &&
-        !showPlaylists && !showAdbSettings && !showFavouriteManager && !showShortsFilter &&
+        !showPlaylists && !showAdbSettings && !showFavouriteManager && !showShortsFilter && !showKeshaManager &&
         !showHomePrefs && !showUpdateDialog && pendingRestoreUri == null &&
         !showLimitReachedDialog
 
@@ -773,6 +774,8 @@ fun KwantixHomeApp(homeResetTick: Int) {
     BackHandler(enabled = playingChannel == null && favPlaying == null) {
         if (showHomePrefs) {
             showHomePrefs = false
+        } else if (showKeshaManager) {
+            showKeshaManager = false
         } else if (showShortsFilter) {
             showShortsFilter = false
         } else if (showAdbSettings) {
@@ -884,6 +887,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
         showAdbSettings = false
         showFavouriteManager = false
         showShortsFilter = false
+        showKeshaManager = false
         showHomePrefs = false
         screenName = Screen.Settings.name
     }
@@ -1101,6 +1105,10 @@ fun KwantixHomeApp(homeResetTick: Int) {
                             onClose = { showShortsFilter = false },
                             onContentFocused = {}
                         )
+                        showKeshaManager -> KeshaManagerScreen(
+                            onClose = { showKeshaManager = false },
+                            onContentFocused = {}
+                        )
                         else -> SettingsScreen(
                             usageAccess = data.usageAccess,
                             defaultLauncher = defaultLauncher,
@@ -1121,6 +1129,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                             onOpenAdbSettings = { showAdbSettings = true },
                             onOpenFavouriteSettings = { showFavouriteManager = true },
                             onOpenShortsFilterSettings = { showShortsFilter = true },
+                            onOpenKeshaSettings = { showKeshaManager = true },
                             onOpenHomeLayoutSettings = openHomeLayoutSettings,
                             onOpenUpdates = openUpdatesFromSettings,
                             onBackupExport = requestBackupExport,
@@ -1166,6 +1175,7 @@ fun KwantixHomeApp(homeResetTick: Int) {
                     showAdbSettings = false
                     showFavouriteManager = false
                     showShortsFilter = false
+                    showKeshaManager = false
                     screenName = next.name
                 }
             },

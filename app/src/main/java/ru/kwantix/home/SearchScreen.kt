@@ -170,87 +170,97 @@ fun SearchScreen(
         installedResults.isNotEmpty() ||
         catalogResults.isNotEmpty()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val native = event.nativeKeyEvent
-                when (native.keyCode) {
-                    android.view.KeyEvent.KEYCODE_DEL -> {
-                        onQueryChange(query.dropLast(1))
-                        true
-                    }
-                    android.view.KeyEvent.KEYCODE_FORWARD_DEL -> {
-                        onQueryChange("")
-                        true
-                    }
-                    else -> {
-                        val code = native.unicodeChar
-                        if (code != 0) {
-                            val c = code.toChar()
-                            if (c == ' ' || c.isLetterOrDigit()) {
-                                if (query.length < TV_KEYBOARD_MAX_QUERY) {
-                                    onQueryChange(query + c.lowercase())
+    var showKesha by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val native = event.nativeKeyEvent
+                    when (native.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DEL -> {
+                            onQueryChange(query.dropLast(1))
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_FORWARD_DEL -> {
+                            onQueryChange("")
+                            true
+                        }
+                        else -> {
+                            val code = native.unicodeChar
+                            if (code != 0) {
+                                val c = code.toChar()
+                                if (c == ' ' || c.isLetterOrDigit()) {
+                                    if (query.length < TV_KEYBOARD_MAX_QUERY) {
+                                        onQueryChange(query + c.lowercase())
+                                    }
+                                    true
+                                } else {
+                                    false
                                 }
-                                true
                             } else {
                                 false
                             }
-                        } else {
-                            false
                         }
                     }
                 }
-            }
-    ) {
-        TopBar()
-        ScreenHeader(
-            title = "Поиск",
-            subtitle = "Каналы, приложения на устройстве и каталог RuStore"
-        )
-
-        Row(
-            Modifier
-                .padding(horizontal = 32.dp)
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(KwSurface)
-                .border(
-                    width = if (query.isNotEmpty()) 1.5.dp else 1.dp,
-                    color = if (query.isNotEmpty()) KwAccent else kwHairline(0.08f),
-                    shape = RoundedCornerShape(14.dp)
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Rounded.Search,
-                contentDescription = null,
-                tint = KwAccentLight,
-                modifier = Modifier.size(20.dp)
+            TopBar()
+            ScreenHeader(
+                title = "Поиск",
+                subtitle = "Каналы, приложения на устройстве и каталог RuStore"
             )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = query.ifEmpty { "Введите канал, приложение или игру…" },
-                color = if (query.isEmpty()) KwTextMuted else KwText,
-                fontSize = 17.sp,
-                fontWeight = if (query.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (query.isNotEmpty()) {
-                Text(
-                    text = "${query.length}/$TV_KEYBOARD_MAX_QUERY",
-                    color = KwTextMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                )
+
+            Row(
+                Modifier
+                    .padding(horizontal = 32.dp)
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(KwSurface)
+                        .border(
+                            width = if (query.isNotEmpty()) 1.5.dp else 1.dp,
+                            color = if (query.isNotEmpty()) KwAccent else kwHairline(0.08f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = KwAccentLight,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = query.ifEmpty { "Введите канал, приложение или игру…" },
+                        color = if (query.isEmpty()) KwTextMuted else KwText,
+                        fontSize = 17.sp,
+                        fontWeight = if (query.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (query.isNotEmpty()) {
+                        Text(
+                            text = "${query.length}/$TV_KEYBOARD_MAX_QUERY",
+                            color = KwTextMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                KeshaAssistantButton(onClick = { showKesha = true })
             }
-        }
-        Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
 
         Row(
             Modifier
@@ -463,6 +473,11 @@ fun SearchScreen(
             onContentFocused = onContentFocused
         )
         Spacer(Modifier.height(8.dp))
+        }
+
+        if (showKesha) {
+            KeshaAssistantOverlay(onClose = { showKesha = false })
+        }
     }
 
     LaunchedEffect(Unit) {

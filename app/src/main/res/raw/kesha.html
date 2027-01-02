@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+<title>НейроПомощник «Кеша» — Kwantix TV</title>
+<style>
+:root {
+  --bg: #0b0b0c;
+  --panel: #151517;
+  --surface: #1b1b1d;
+  --surface2: #2b2b2e;
+  --border: #343438;
+  --text: #f5f5f7;
+  --dim: #b3b3b8;
+  --muted: #7d7d84;
+  --gold: #ffc857;
+  --green: #5ad469;
+  --red: #ff5c5c;
+  --violet: #a78bfa;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: linear-gradient(180deg, #101012 0%, #0b0b0c 40%, #08080a 100%);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  min-height: 100vh;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  font-size: 15px;
+  line-height: 1.35;
+}
+header.top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 16px;
+  background: rgba(11, 11, 12, .88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255,255,255,.06);
+}
+.logo {
+  width: 40px; height: 40px; border-radius: 13px;
+  background: linear-gradient(145deg, #b79cff, #7c5cff);
+  display: grid; place-items: center;
+  font-weight: 900; font-size: 21px; flex: none;
+  color: #fff;
+}
+.head-text { min-width: 0; flex: 1; }
+.head-text h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.2px; }
+.head-text p { margin: 1px 0 0; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+main { max-width: 760px; margin: 0 auto; padding: 14px 14px 0; }
+.panel {
+  background: var(--panel); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 18px; padding: 14px;
+}
+.section-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin: 18px 2px 8px;
+}
+.section-head h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.section-head small { color: var(--muted); font-size: 12px; }
+.field { margin-top: 12px; }
+.field:first-child { margin-top: 0; }
+label { display: block; font-size: 12px; font-weight: 700; color: var(--dim); margin-bottom: 5px; }
+input, select, textarea {
+  width: 100%; border-radius: 13px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 0 13px; font-size: 16px; outline: none; font-family: inherit;
+  -webkit-appearance: none; appearance: none;
+}
+input, select { height: 48px; }
+textarea { padding: 11px 13px; min-height: 112px; resize: vertical; line-height: 1.4; }
+input:focus, select:focus, textarea:focus { border-color: #fff; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+.hint { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.35; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--dim); }
+.check input { width: 18px; height: 18px; flex: none; }
+.msg { margin-top: 12px; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+.msg.info { background: var(--surface); color: var(--dim); }
+.msg.ok { background: rgba(90,212,105,.12); color: var(--green); }
+.msg.err { background: rgba(255,92,92,.12); color: var(--red); }
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+button {
+  height: 48px; border-radius: 13px; border: 0;
+  background: #fff; color: #111113; font-weight: 800; font-size: 15px;
+  font-family: inherit; cursor: pointer; flex: 1;
+}
+button.secondary { background: var(--surface2); color: var(--text); }
+button:disabled { opacity: .55; }
+.status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 520px) { .status-grid { grid-template-columns: 1fr; } }
+.status-item {
+  background: var(--surface); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 14px; padding: 10px 12px;
+}
+.status-item .k { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .6px; }
+.status-item .v { margin-top: 3px; font-size: 14px; font-weight: 700; word-break: break-word; }
+.status-item .v.ok { color: var(--green); }
+.status-item .v.warn { color: var(--gold); }
+.toast {
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 30;
+  max-width: min(92vw, 460px); width: max-content;
+  background: #f5f5f7; color: #111113; font-weight: 700; font-size: 13px;
+  padding: 10px 16px; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  text-align: center;
+}
+.toast.err { background: #ff5c5c; color: #fff; }
+.toast[hidden] { display: none; }
+footer { max-width: 760px; margin: 20px auto 0; padding: 0 16px; color: var(--muted); font-size: 11px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo">К</div>
+  <div class="head-text">
+    <h1>НейроПомощник «Кеша»</h1>
+    <p>Настройка API, модели и характера помощника</p>
+  </div>
+</header>
+<main>
+  <section class="panel">
+    <div class="field">
+      <label for="provider">Провайдер</label>
+      <select id="provider"></select>
+      <div class="hint">Можно выбрать готового провайдера или указать свой OpenAI-совместимый API.</div>
+    </div>
+    <div class="field">
+      <label for="baseUrl">Адрес API (Base URL)</label>
+      <input id="baseUrl" type="url" placeholder="https://…/v1" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="apiKey">API-ключ</label>
+      <input id="apiKey" type="password" placeholder="Вставьте API-ключ" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off">
+      <div class="hint" id="keyHint">Ключ хранится только на телевизоре. Пустое поле оставит сохранённый ключ без изменений.</div>
+      <label class="check"><input id="clearKey" type="checkbox"> Удалить сохранённый ключ</label>
+    </div>
+    <div class="field">
+      <label for="modelSelect">Модель из конфигурации</label>
+      <select id="modelSelect"></select>
+      <div class="hint" id="modelHint">Список моделей зависит от выбранного провайдера.</div>
+    </div>
+    <div class="field" id="customModelWrap" hidden>
+      <label for="modelCustom">Своя модель</label>
+      <input id="modelCustom" type="text" placeholder="Например, deepseek-v4.1-flash" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label for="assistantName">Имя помощника</label>
+        <input id="assistantName" type="text" maxlength="40" placeholder="Кеша">
+      </div>
+      <div class="field">
+        <label for="userName">Ваше имя</label>
+        <input id="userName" type="text" maxlength="60" placeholder="Как к вам обращаться">
+      </div>
+    </div>
+    <div class="field">
+      <label for="addressForm">Как помощник обращается к вам</label>
+      <select id="addressForm">
+        <option value="ты">На «ты»</option>
+        <option value="вы">На «вы»</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="customPrompt">Промт и характер помощника</label>
+      <textarea id="customPrompt" maxlength="4000" placeholder="Например: отвечай кратко, с юмором, помогай выбирать фильмы и управлять телевизором…"></textarea>
+      <div class="hint">Имя, обращение и этот текст добавляются в системный промт Кеши.</div>
+    </div>
+    <div class="actions">
+      <button id="saveBtn" type="button">Сохранить</button>
+      <button id="reloadBtn" class="secondary" type="button">Обновить</button>
+    </div>
+    <div class="msg" id="msg" hidden></div>
+  </section>
+
+  <div class="section-head">
+    <h2>Состояние</h2>
+    <small>на телевизоре</small>
+  </div>
+  <div class="status-grid">
+    <div class="status-item">
+      <div class="k">Настройка</div>
+      <div class="v" id="stConfigured">—</div>
+    </div>
+    <div class="status-item">
+      <div class="k">Плагин управления ТВ</div>
+      <div class="v" id="stPlugin">—</div>
+    </div>
+    <div class="status-item">
+      <div class="k">Провайдер и модель</div>
+      <div class="v" id="stProvider">—</div>
+    </div>
+    <div class="status-item">
+      <div class="k">API-ключ</div>
+      <div class="v" id="stKey">—</div>
+    </div>
+  </div>
+</main>
+<footer>Настройки сохраняются на телевизоре. Открыть Кешу можно кнопкой «Кеша» рядом со строкой поиска.</footer>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+  var providers = [];
+  var current = null;
+  var busy = false;
+  var toastTimer = null;
+  var savedKeyPresent = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function toast(text, isError) {
+    var el = $('toast');
+    el.textContent = text;
+    el.className = 'toast' + (isError ? ' err' : '');
+    el.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 2800);
+  }
+
+  function showMsg(text, kind) {
+    var el = $('msg');
+    if (!text) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.className = 'msg ' + (kind || 'info');
+    el.textContent = text;
+  }
+
+  function api(path, options) {
+    return fetch(path, options).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+        if (!res.ok || (data && data.error)) {
+          throw new Error((data && data.error) || ('Ошибка сервера (' + res.status + ')'));
+        }
+        return data || {};
+      });
+    });
+  }
+
+  function selectedProvider() {
+    var id = $('provider').value;
+    for (var i = 0; i < providers.length; i++) {
+      if (providers[i].id === id) return providers[i];
+    }
+    return null;
+  }
+
+  function fillProviders() {
+    var sel = $('provider');
+    sel.innerHTML = providers.map(function (p) {
+      return '<option value="' + p.id.replace(/"/g, '&quot;') + '">' + p.title + '</option>';
+    }).join('');
+  }
+
+  function fillModels(provider, selectedModel) {
+    var sel = $('modelSelect');
+    var models = provider && provider.models ? provider.models.slice() : [];
+    var html = '';
+    models.forEach(function (m) {
+      html += '<option value="' + m.replace(/"/g, '&quot;') + '">' + m + '</option>';
+    });
+    html += '<option value="__custom__">Другая модель…</option>';
+    sel.innerHTML = html;
+    var custom = !models.length || (selectedModel && models.indexOf(selectedModel) === -1);
+    if (custom) {
+      sel.value = '__custom__';
+      $('modelCustom').value = selectedModel || '';
+      $('customModelWrap').hidden = false;
+      $('modelHint').textContent = 'Введите идентификатор модели вручную.';
+    } else {
+      sel.value = selectedModel && models.indexOf(selectedModel) !== -1 ? selectedModel : models[0];
+      $('modelCustom').value = '';
+      $('customModelWrap').hidden = true;
+      $('modelHint').textContent = 'Модель выбрана из конфигурации провайдера.';
+    }
+  }
+
+  function applyState(data) {
+    current = data;
+    providers = data.providers || [];
+    fillProviders();
+    $('provider').value = data.providerId || 'opencode';
+    $('baseUrl').value = data.baseUrl || '';
+    $('assistantName').value = data.assistantName || 'Кеша';
+    $('userName').value = data.userName || '';
+    $('addressForm').value = data.addressForm === 'вы' ? 'вы' : 'ты';
+    $('customPrompt').value = data.customPrompt || '';
+    savedKeyPresent = !!data.hasKey;
+    $('apiKey').value = '';
+    $('clearKey').checked = false;
+    $('apiKey').placeholder = savedKeyPresent ? 'Ключ сохранён — введите новый, чтобы заменить' : 'Вставьте API-ключ';
+    fillModels(selectedProvider(), data.model || '');
+    renderStatus();
+  }
+
+  function renderStatus() {
+    if (!current) return;
+    var configured = $('stConfigured');
+    configured.textContent = current.configured ? 'Готов' : 'Не настроен';
+    configured.className = 'v ' + (current.configured ? 'ok' : 'warn');
+
+    var plugin = $('stPlugin');
+    plugin.textContent = current.pluginInstalled ? 'Установлен' : 'Не установлен';
+    plugin.className = 'v ' + (current.pluginInstalled ? 'ok' : 'warn');
+
+    var provider = null;
+    for (var i = 0; i < providers.length; i++) {
+      if (providers[i].id === current.providerId) provider = providers[i];
+    }
+    $('stProvider').textContent = (provider ? provider.title : current.providerId) + ' · ' + current.model;
+
+    var key = $('stKey');
+    key.textContent = current.hasKey ? 'Сохранён' : 'Не указан';
+    key.className = 'v ' + (current.hasKey ? 'ok' : 'warn');
+  }
+
+  function loadState() {
+    showMsg('', 'info');
+    api('/api/kesha/state').then(function (data) {
+      applyState(data);
+    }).catch(function (err) {
+      showMsg(err.message || 'Не удалось загрузить настройки', 'err');
+    });
+  }
+
+  function save() {
+    if (busy) return;
+    var provider = selectedProvider();
+    var modelSel = $('modelSelect').value;
+    var model = modelSel === '__custom__' ? $('modelCustom').value.trim() : modelSel;
+    if (!provider) { toast('Выберите провайдера', true); return; }
+    if (!model) { toast('Укажите модель', true); return; }
+    var baseUrl = $('baseUrl').value.trim();
+    if (!baseUrl) { toast('Укажите адрес API', true); return; }
+    var payload = {
+      providerId: $('provider').value,
+      baseUrl: baseUrl,
+      apiKey: $('apiKey').value.trim(),
+      clearKey: $('clearKey').checked,
+      model: model,
+      assistantName: $('assistantName').value.trim(),
+      userName: $('userName').value.trim(),
+      addressForm: $('addressForm').value,
+      customPrompt: $('customPrompt').value.trim()
+    };
+    busy = true;
+    $('saveBtn').disabled = true;
+    api('/api/kesha/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (data) {
+      busy = false;
+      $('saveBtn').disabled = false;
+      applyState(data);
+      showMsg('Настройки сохранены. Кеша готов к работе.', 'ok');
+      toast('Сохранено', false);
+    }).catch(function (err) {
+      busy = false;
+      $('saveBtn').disabled = false;
+      showMsg(err.message || 'Не удалось сохранить настройки', 'err');
+      toast(err.message || 'Ошибка', true);
+    });
+  }
+
+  $('provider').addEventListener('change', function () {
+    var p = selectedProvider();
+    if (!p) return;
+    $('baseUrl').value = p.baseUrl || '';
+    fillModels(p, '');
+  });
+
+  $('modelSelect').addEventListener('change', function () {
+    var custom = $('modelSelect').value === '__custom__';
+    $('customModelWrap').hidden = !custom;
+    $('modelHint').textContent = custom
+      ? 'Введите идентификатор модели вручную.'
+      : 'Модель выбрана из конфигурации провайдера.';
+    if (custom) $('modelCustom').focus();
+  });
+
+  $('saveBtn').addEventListener('click', save);
+  $('reloadBtn').addEventListener('click', loadState);
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !busy) loadState();
+  });
+
+  loadState();
+})();
+</script>
+</body>
+</html>

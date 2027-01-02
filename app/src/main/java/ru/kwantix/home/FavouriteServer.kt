@@ -203,6 +203,20 @@ object FavouriteServer {
                     val html = context.resources.openRawResource(R.raw.shorts).use { it.readBytes() }
                     respondBytes(out, 200, HTML_CT, html)
                 }
+                method == "GET" && (path == "/kesha" || path == "/$KESHA_PAGE") -> {
+                    val html = context.resources.openRawResource(R.raw.kesha).use { it.readBytes() }
+                    respondBytes(out, 200, HTML_CT, html)
+                }
+                method == "GET" && path == "/api/kesha/state" -> {
+                    respond(out, 200, JSON_CT, KeshaStore.stateJson(context))
+                }
+                method == "POST" && path == "/api/kesha/save" -> {
+                    try {
+                        respond(out, 200, JSON_CT, KeshaStore.saveFromJson(context, body))
+                    } catch (e: Exception) {
+                        respond(out, 400, JSON_CT, errorJson(e.message ?: "Не удалось сохранить настройки"))
+                    }
+                }
                 method == "GET" && path == "/api/shorts/state" -> {
                     respond(out, 200, JSON_CT, shortsResultJson(
                         ShortsFilterStore.UpdateResult(
